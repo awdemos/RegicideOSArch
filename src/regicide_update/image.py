@@ -3,11 +3,12 @@
 
 import contextlib
 import hashlib
+import http.client
 import os
 import re
 import shutil
-import socket
 import tempfile
+import urllib.error
 import urllib.request
 from collections.abc import Iterator
 from pathlib import Path
@@ -22,23 +23,44 @@ def ensure_cache() -> None:
 
 
 def _download(url: str, dest: Path, timeout: float = 300) -> None:
-    """Download ``url`` to ``dest`` with a bounded timeout.
-
-    Uses ``urllib.request.urlretrieve`` (so callers/tests can mock it), but
-    temporarily bounds the global socket timeout so a hung connection cannot
-    block indefinitely. ``urlretrieve`` itself does not accept a ``timeout``
-    keyword, so the socket-level bound is the portable workaround.
-    """
-    old_timeout = socket.getdefaulttimeout()
-    socket.setdefaulttimeout(timeout)
+    temporary: Path | None = None
     try:
-        urllib.request.urlretrieve(url, dest, timeout=timeout)
-    except (socket.timeout, TimeoutError, urllib.error.URLError) as e:
-        if dest.exists():
-            dest.unlink(missing_ok=True)
-        rc.die(f"Failed to download {url}: {e}")
-    finally:
-        socket.setdefaulttimeout(old_timeout)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with urllib.request.urlopen(url, timeout=timeout) as response:
+            content_length = response.headers.get("Content-Length")
+            expected_length: int | None = None
+            if content_length is not None:
+                try:
+                    expected_length = int(content_length)
+                except (TypeError, ValueError) as e:
+                    raise OSError(f"Invalid Content-Length header: {content_length!r}") from e
+                if expected_length < 0:
+                    raise OSError(f"Invalid Content-Length header: {content_length!r}")
+            with tempfile.NamedTemporaryFile(
+                mode="wb", prefix=f".{dest.name}.", suffix=".tmp",
+                dir=dest.parent, delete=False,
+            ) as out:
+                temporary = Path(out.name)
+                bytes_read = 0
+                while chunk := response.read(1024 * 1024):
+                    out.write(chunk)
+                    bytes_read += len(chunk)
+                if expected_length is not None and bytes_read != expected_length:
+                    raise OSError(
+                        f"Content-Length mismatch: expected {expected_length} bytes, "
+                        f"received {bytes_read}"
+                    )
+                out.flush()
+                os.fsync(out.fileno())
+        os.replace(temporary, dest)
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException, ValueError) as e:
+        message = f"Failed to download {url}: {e}"
+        if temporary is not None:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError as cleanup_error:
+                message += f"; failed to remove temporary file {temporary}: {cleanup_error}"
+        rc.die(message)
 
 
 def fetch(url: str) -> Path:
@@ -67,6 +89,9 @@ def verify_checksum(image: Path, checksum_url: str | None) -> bool:
                 expected = parts[0]
     if not expected:
         rc.die(f"No checksum found for {image.name}")
+    expected = expected.strip().lower()
+    if re.fullmatch(r"[0-9a-f]{64}", expected) is None:
+        rc.die(f"Invalid SHA256 digest for {image.name}")
     hasher = hashlib.sha256()
     with open(image, "rb") as f:
         for chunk in iter(lambda: f.read(1024 * 1024), b""):
