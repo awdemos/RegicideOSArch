@@ -28,12 +28,17 @@ class CliImageTests(unittest.TestCase):
         self.addCleanup(setattr, rc, "PRETEND", self._orig_pretend)
 
     @mock.patch("os.geteuid", return_value=0)
-    @mock.patch("urllib.request.urlretrieve")
-    def test_fetch_command_downloads_and_caches(self, mock_retrieve, _mock_root):
-        mock_retrieve.return_value = (str(image.CACHE_DIR / "release.tar.xz"), None)
-        with mock.patch.object(sys, "argv", ["regicide-image", "fetch", "https://example.com/release.tar.xz"]):
+    @mock.patch("urllib.request.urlopen")
+    def test_fetch_command_downloads_and_caches(self, mock_urlopen, _mock_root):
+        response = mock.MagicMock()
+        response.__enter__.return_value.headers.get.return_value = None
+        response.__enter__.return_value.read.side_effect = [b"image data", b""]
+        mock_urlopen.return_value = response
+        url = "https://example.com/release.tar.xz"
+        with mock.patch.object(sys, "argv", ["regicide-image", "fetch", url]):
             cli_image.main()
-        mock_retrieve.assert_called_once()
+        mock_urlopen.assert_called_once_with(url, timeout=300)
+        self.assertEqual((image.CACHE_DIR / "release.tar.xz").read_bytes(), b"image data")
 
     @mock.patch("os.geteuid", return_value=0)
     @mock.patch("regicide_update.image.install_tarball")
@@ -309,16 +314,24 @@ class CliImageTests(unittest.TestCase):
         mock_rollback.assert_called_once_with()
 
     @mock.patch("os.geteuid", return_value=0)
-    @mock.patch("urllib.request.urlretrieve")
-    def test_verify_command_checks_checksum(self, mock_retrieve, _mock_root):
+    @mock.patch("urllib.request.urlopen")
+    def test_verify_command_checks_checksum(self, mock_urlopen, _mock_root):
         image_path = image.CACHE_DIR / "release.tar.xz"
         image_path.write_text("image data")
         expected = hashlib.sha256(image_path.read_bytes()).hexdigest()
-        checksum_file = image.CACHE_DIR / "checksums-release.tar.xz.sha256"
-        checksum_file.write_text(f"{expected}  {image_path.name}\n")
-        mock_retrieve.return_value = (str(checksum_file), None)
-        with mock.patch.object(sys, "argv", ["regicide-image", "verify", str(image_path), "--checksum-url", "https://example.com/checksums.sha256"]):
+        checksum_data = f"{expected}  {image_path.name}\n".encode()
+        response = mock.MagicMock()
+        response.__enter__.return_value.headers.get.return_value = str(len(checksum_data))
+        response.__enter__.return_value.read.side_effect = [checksum_data, b""]
+        mock_urlopen.return_value = response
+        checksum_url = "https://example.com/checksums.sha256"
+        argv = [
+            "regicide-image", "verify", str(image_path),
+            "--checksum-url", checksum_url,
+        ]
+        with mock.patch.object(sys, "argv", argv):
             cli_image.main()
+        mock_urlopen.assert_called_once_with(checksum_url, timeout=60)
 
 
 if __name__ == "__main__":
