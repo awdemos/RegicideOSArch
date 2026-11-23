@@ -50,6 +50,49 @@ class RecordingClient:
         return object()
 
 
+class FakeExportContainer:
+    def __init__(self, transient_failures=None, persistent_failures=None):
+        self.chunk_names = ["chunk_0002", "chunk_0000", "chunk_0001"]
+        self.transient_failures = transient_failures or set()
+        self.persistent_failures = persistent_failures or set()
+        self.attempts = {}
+        self.active = 0
+        self.max_active = 0
+
+    def with_exec(self, command):
+        return self
+
+    def directory(self, path):
+        return self
+
+    async def entries(self):
+        return self.chunk_names
+
+    def file(self, path):
+        return FakeExportFile(self, Path(path).name)
+
+
+class FakeExportFile:
+    def __init__(self, container, name):
+        self.container = container
+        self.name = name
+
+    async def export(self, destination):
+        container = self.container
+        container.attempts[self.name] = container.attempts.get(self.name, 0) + 1
+        container.active += 1
+        container.max_active = max(container.max_active, container.active)
+        try:
+            await asyncio.sleep({"chunk_0000": 0.02, "chunk_0001": 0.01, "chunk_0002": 0.03}[self.name])
+            if self.name in container.persistent_failures:
+                raise dagger_pipeline.dagger.TransportError("persistent export failure")
+            if self.name in container.transient_failures and container.attempts[self.name] == 1:
+                raise dagger_pipeline.dagger.TransportError("transient export failure")
+            Path(destination).write_bytes(self.name.encode())
+        finally:
+            container.active -= 1
+
+
 def test_rootfs_tarball_uses_extreme_xz():
     with mock.patch.dict(os.environ, {}, clear=True), mock.patch("os.cpu_count", return_value=16):
         profile = performance.PerformanceProfile.from_environment(True)
@@ -274,3 +317,74 @@ def test_metrics_filenames_are_distinct():
         "arm64": "regicide-build-metrics-arm64.json",
         "wsl": "regicide-build-metrics-wsl.json",
     }
+
+
+def test_parallel_export_is_bounded_and_ordered(tmp_path):
+    container = FakeExportContainer()
+    output = tmp_path / "artifact.img"
+
+    result = asyncio.run(dagger_pipeline.export_tarball_in_chunks(
+        container,
+        "/tmp/artifact.img",
+        output,
+        export_jobs=3,
+    ))
+
+    assert result == output.resolve()
+    assert container.max_active == 3
+    assert output.read_bytes() == b"".join(name.encode() for name in sorted(container.chunk_names))
+    assert not list(tmp_path.glob("chunk_*"))
+
+
+def test_default_export_is_sequential(tmp_path):
+    container = FakeExportContainer()
+    output = tmp_path / "artifact.img"
+
+    asyncio.run(dagger_pipeline.export_tarball_in_chunks(container, "/tmp/artifact.img", output))
+
+    assert container.max_active == 1
+    assert output.read_bytes() == b"".join(name.encode() for name in sorted(container.chunk_names))
+    assert not list(tmp_path.glob("chunk_*"))
+
+
+def test_export_retries_and_cleans_failures(tmp_path):
+    transient_container = FakeExportContainer(transient_failures={"chunk_0000"})
+    transient_output = tmp_path / "transient.img"
+    with mock.patch("asyncio.sleep", new=mock.AsyncMock()):
+        asyncio.run(dagger_pipeline.export_tarball_in_chunks(
+            transient_container,
+            "/tmp/artifact.img",
+            transient_output,
+            export_jobs=3,
+        ))
+    assert transient_container.attempts["chunk_0000"] == 2
+    assert transient_output.exists()
+    assert not list(tmp_path.glob("chunk_*"))
+
+    persistent_container = FakeExportContainer(persistent_failures={"chunk_0000"})
+    persistent_output = tmp_path / "persistent.img"
+    with mock.patch("asyncio.sleep", new=mock.AsyncMock()):
+        with pytest.raises(ExceptionGroup) as exc_info:
+            asyncio.run(dagger_pipeline.export_tarball_in_chunks(
+                persistent_container,
+                "/tmp/artifact.img",
+                persistent_output,
+                export_jobs=3,
+            ))
+    assert len(exc_info.value.exceptions) == 1
+    assert isinstance(exc_info.value.exceptions[0], dagger_pipeline.dagger.TransportError)
+    assert "persistent export failure" in str(exc_info.value.exceptions[0])
+    assert persistent_container.attempts["chunk_0000"] == dagger_pipeline._CHUNK_RETRIES
+    assert not persistent_output.exists()
+    assert not list(tmp_path.glob("chunk_*"))
+
+
+@pytest.mark.parametrize("export_jobs", [0, 5])
+def test_export_jobs_validation(tmp_path, export_jobs):
+    with pytest.raises(ValueError, match="^export_jobs must be between 1 and 4$"):
+        asyncio.run(dagger_pipeline.export_tarball_in_chunks(
+            FakeExportContainer(),
+            "/tmp/artifact.img",
+            tmp_path / "artifact.img",
+            export_jobs=export_jobs,
+        ))
