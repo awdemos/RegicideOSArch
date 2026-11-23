@@ -2,11 +2,11 @@
 
 Date: 2026-11-22
 
-Source under test: `0f22440` and its documentation-only amendments, including the final contained absolute image-link compatibility fix and the optional AI workforce missing-asset guard.
+Source under test: `HEAD`, the resulting `fix: reject duplicate archive symlink paths` commit. This symbolic identifier always names the actual resulting commit; use `git rev-parse HEAD` for its full SHA.
 
 ## Outcome
 
-Source certification passed. End-to-end build certification is blocked because the container API is unavailable. This is not an artifact, disposable-VM, or bare-metal certification.
+Python source checks are green. Final security review is pending, so source certification is not yet claimed. End-to-end build certification is blocked because the container API is unavailable. This is not an artifact, disposable-VM, or bare-metal certification.
 
 ## Optional AI workforce asset fix
 
@@ -56,14 +56,21 @@ DAGGER_PROGRESS=plain dagger run python build-system/dagger_pipeline.py --plain 
 
 ## Source gate evidence
 
-- `uv run --extra dev python -m pytest`: 166 collected, 164 passed, 2 skipped in 3.73 seconds.
-- `uv run --extra dev python -m pytest -rs`: repeated the suite with 166 collected, 164 passed, and 2 skipped in 3.77 seconds, and confirmed both skip reasons.
+- `uv run --extra dev python -m pytest`: 169 collected, 167 passed, 2 skipped in 3.68 seconds.
+- `uv run --extra dev python -m pytest -rs`: repeated the suite with 169 collected, 167 passed, and 2 skipped in 4.03 seconds, and confirmed both skip reasons.
 - Allowed environment-only skips: `tests/test_ab_root_integration.py:51` and `tests/test_integration.py:83`, both `Requires root for loop device mounts`.
-- The combined suite includes the updater tests and 33 performance tests. The non-performance tests contributed 131 passes and the two environment-only skips.
+- The combined suite includes the updater tests and 33 performance tests. The non-performance tests contributed 134 passes and the two environment-only skips.
 - `python -m py_compile src/regicide_update/image.py tests/test_image.py build-system/performance.py build-system/dagger_common.py build-system/dagger_pipeline.py build-system/dagger_pipeline_arm64.py build-system/dagger_pipeline_wsl.py`: passed for all seven files.
 - `python -m compileall src tests build-system`: passed.
-- Changed shell files: 1 (`build-system/arch/post-install.d/56-ai-workforce.sh`). `bash -n` and ShellCheck passed.
+- `bash -n` and ShellCheck passed for `build-system/arch/post-install.d/56-ai-workforce.sh`. This security fix changes no shell files.
 - `git diff --check`: passed.
+
+## Duplicate archive symlink security fix
+
+- Prevalidation normalizes every member name with `PurePosixPath`, rejects paths shared by a symlink and any other member type in either order, and rejects duplicate symlink entries. Duplicate non-link members retain normal tar replacement semantics.
+- Real archive regressions cover absolute and relative symlink/file collisions in both orders, trailing-slash and `./` variants, and duplicate symlinks with different targets. They verify external target bytes and destination originals remain unchanged and internal containers are cleaned.
+- Before the fix, all seven exploit cases incorrectly completed installation. After the fix, the focused duplicate tests passed with 3 tests and 6 subtests, and the image suite passed with 49 tests and 27 subtests.
+- Final security review of this fix remains pending.
 
 ## Final image-link compatibility fix
 
