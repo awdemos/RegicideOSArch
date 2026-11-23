@@ -2,9 +2,12 @@
 """Shared helpers for RegicideOSArch Dagger pipelines."""
 
 import os
+import shlex
 from pathlib import Path
 
 import dagger
+
+import performance
 
 
 # Cache-volume keys used by the seed/save helpers below.  Keeping the names
@@ -251,10 +254,15 @@ def create_rootfs_tarball(
     container: dagger.Container,
     tarball_name: str,
     compression: str = "xz",
+    profile: performance.PerformanceProfile | None = None,
+    exclude_pacman_cache: bool = True,
+    exclude_gzip_tarball: bool = True,
 ) -> dagger.Container:
     """Create a compressed rootfs tarball from the container rootfs."""
     rootfs_dir = "/var/tmp/regicide-root"
     tarball_path = f"/var/tmp/{tarball_name}"
+    if profile is None:
+        profile = performance.PerformanceProfile.from_environment(False)
 
     if compression == "gzip":
         tar_flags = "-czpf"
@@ -263,16 +271,30 @@ def create_rootfs_tarball(
     else:
         raise ValueError(f"Unsupported compression: {compression}")
 
+    compression_environment = performance.tar_compression_environment(profile, compression)
+    environment_prefix = "".join(
+        f"{name}={shlex.quote(value)} "
+        for name, value in compression_environment.items()
+    )
+    pacman_cache_excludes = (
+        "--exclude=/var/cache/pacman/pkg --exclude=/var/lib/pacman/sync "
+        if exclude_pacman_cache
+        else ""
+    )
+    gzip_tarball_exclude = (
+        "--exclude=/regicide-arch.tar.gz " if exclude_gzip_tarball else ""
+    )
+
     return container.with_exec(
         [
             "bash", "-c",
             f"mkdir -p {rootfs_dir} && "
-            f"tar {tar_flags} {tarball_path} "
+            f"{environment_prefix}tar {tar_flags} {tarball_path} "
             "--exclude=/dev --exclude=/proc --exclude=/sys --exclude=/run "
             "--exclude=/tmp --exclude=/var/tmp --exclude=/src --exclude=/work "
-            "--exclude=/var/cache/pacman/pkg --exclude=/var/lib/pacman/sync "
+            f"{pacman_cache_excludes}"
             "--exclude=/regicide-arch.img --exclude=/regicide-arch.qcow2 "
             "--exclude=/regicide-arch.tar --exclude=/regicide-arch.tar.xz "
-            "--exclude=/regicide-arch.tar.gz /",
+            f"{gzip_tarball_exclude}/",
         ]
     )

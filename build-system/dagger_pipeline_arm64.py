@@ -14,6 +14,7 @@ from pathlib import Path
 import dagger
 
 import dagger_common
+import performance
 
 
 def _cpu_count() -> int:
@@ -31,9 +32,12 @@ def _load_package_list(name: str) -> list[str]:
 async def build_arch_cosmic_arm64(
     client: dagger.Client,
     defer_flatpaks: bool = True,
+    profile: performance.PerformanceProfile | None = None,
 ) -> dagger.Container:
     """Build RegicideOSArch COSMIC rootfs in an Arch Linux ARM container."""
 
+    if profile is None:
+        profile = performance.PerformanceProfile.from_environment(False)
     src = client.host().directory(
         ".",
         exclude=[
@@ -54,7 +58,6 @@ async def build_arch_cosmic_arm64(
     )
 
     jobs = _cpu_count()
-    rootfs_dir = "/var/tmp/regicide-root"
 
     # Pinned Arch Linux ARM base image. The menci/archlinuxarm image is a
     # public AArch64 rootfs with working pacman/keyring configuration.
@@ -123,25 +126,25 @@ async def build_arch_cosmic_arm64(
         with_post, client, cache_name="regicide-arch-arm64-pacman"
     )
 
-    return with_post.with_exec(
-        [
-            "bash", "-c",
-            f"mkdir -p {rootfs_dir} && "
-            "tar -cpJf /var/tmp/regicide-arch.tar.xz "
-            "--exclude=/dev --exclude=/proc --exclude=/sys --exclude=/run "
-            "--exclude=/tmp --exclude=/var/tmp --exclude=/src --exclude=/work "
-            "--exclude=/regicide-arch.img --exclude=/regicide-arch.qcow2 "
-            "--exclude=/regicide-arch.tar --exclude=/regicide-arch.tar.xz /",
-        ]
+    return dagger_common.create_rootfs_tarball(
+        with_post,
+        "regicide-arch.tar.xz",
+        compression="xz",
+        profile=profile,
+        exclude_pacman_cache=False,
+        exclude_gzip_tarball=False,
     )
 
 
 async def build_iso(
     client: dagger.Client,
     tarball: dagger.File,
+    profile: performance.PerformanceProfile | None = None,
 ) -> dagger.File:
     """Create a SquashFS image from a stage4 tarball for live ISO use."""
 
+    if profile is None:
+        profile = performance.PerformanceProfile.from_environment(False)
     builder = (
         client.container()
         .from_("alpine:latest@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6eec434943f8b")
@@ -161,7 +164,11 @@ async def build_iso(
         ])
         .with_exec([
             "mksquashfs", "/tmp/rootfs", "/tmp/regicide-arch.img",
-            "-comp", "zstd", "-Xcompression-level", "19",
+            *performance.squashfs_arguments(
+                profile,
+                default_level=19,
+                default_processors=None,
+            ),
         ])
     )
 
@@ -218,39 +225,57 @@ async def main() -> None:
         default=True,
         help="Install all Flatpak apps during the image build instead of on first boot",
     )
+    performance.add_performance_arguments(parser)
     args = parser.parse_args()
+    profile = performance.PerformanceProfile.from_environment(args.extreme)
 
     if args.plain:
         os.environ["DAGGER_PROGRESS"] = "plain"
 
     config = dagger.Config(log_output=sys.stdout)
     async with dagger.Connection(config) as client:
-        print("Building RegicideOSArch ARM64 COSMIC rootfs...")
-        build_container = await build_arch_cosmic_arm64(
-            client,
-            defer_flatpaks=args.defer_flatpaks,
-        )
-        tarball = build_container.file("/var/tmp/regicide-arch.tar.xz")
-
         out_dir = Path("build-system/arch/output")
+        metrics = performance.BuildMetrics(
+            profile,
+            out_dir / performance.METRICS_FILENAMES["arm64"],
+        )
 
-        print("Exporting stage4 tarball...")
-        await tarball.export(str(out_dir / "regicide-arch-arm64.tar.xz"))
-        print("Output: build-system/arch/output/regicide-arch-arm64.tar.xz")
-        tarball_path = out_dir / "regicide-arch-arm64.tar.xz"
+        with metrics.stage("rootfs"):
+            print("Building RegicideOSArch ARM64 COSMIC rootfs...")
+            build_container = await build_arch_cosmic_arm64(
+                client,
+                defer_flatpaks=args.defer_flatpaks,
+                profile=profile,
+            )
+            tarball = build_container.file("/var/tmp/regicide-arch.tar.xz")
 
-        print("Creating SquashFS image...")
-        iso_image = await build_iso(client, tarball)
-        squashfs_path = out_dir / "regicide-arch-arm64.img"
-        await iso_image.export(str(squashfs_path))
-        print(f"Output: {squashfs_path}")
+            print("Exporting stage4 tarball...")
+            await tarball.export(str(out_dir / "regicide-arch-arm64.tar.xz"))
+            print("Output: build-system/arch/output/regicide-arch-arm64.tar.xz")
+            tarball_path = out_dir / "regicide-arch-arm64.tar.xz"
+
+        with metrics.stage("squashfs"):
+            print("Creating SquashFS image...")
+            iso_image = await build_iso(client, tarball, profile=profile)
+            squashfs_path = out_dir / "regicide-arch-arm64.img"
+            await iso_image.export(str(squashfs_path))
+            print(f"Output: {squashfs_path}")
 
         if args.qcow2:
-            await build_qcow2_locally(
-                tarball_path=tarball_path,
-                output_path=Path(args.qcow2_output).resolve(),
-                disk_size=args.qcow2_size,
-            )
+            qcow2_output = Path(args.qcow2_output).resolve()
+            with metrics.stage("qcow2"):
+                await build_qcow2_locally(
+                    tarball_path=tarball_path,
+                    output_path=qcow2_output,
+                    disk_size=args.qcow2_size,
+                )
+
+        metrics.record_artifact("rootfs_tarball", tarball_path)
+        metrics.record_artifact("squashfs", squashfs_path)
+        if args.qcow2:
+            metrics.record_artifact("qcow2", qcow2_output)
+        metrics.write()
+        print(f"Build metrics: {out_dir / performance.METRICS_FILENAMES['arm64']}")
 
 
 if __name__ == "__main__":

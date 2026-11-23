@@ -229,6 +229,31 @@ REGICIDE_ROOTS_SIZE=20G REGICIDE_OVERLAY_SIZE=8G \
   DAGGER_PROGRESS=plain dagger run python build-system/dagger_pipeline.py --qcow2
 ```
 
+## Extreme build performance
+
+Use `--extreme` to prioritize build speed over artifact size:
+
+```bash
+DAGGER_PROGRESS=plain dagger run python build-system/dagger_pipeline.py --plain --extreme
+DAGGER_PROGRESS=plain dagger run python build-system/dagger_pipeline_arm64.py --plain --extreme
+DAGGER_PROGRESS=plain dagger run python build-system/dagger_pipeline_wsl.py --plain --extreme
+```
+
+Extreme mode uses level 1 compression. Parallel xz and SquashFS compression use all available CPU cores by default; WSL gzip remains single-threaded. The x86_64 pipeline also exports up to four artifact chunks concurrently. Artifacts are larger, and CPU, memory, disk, and network usage increase. Default build behavior is unchanged.
+
+Set `REGICIDE_BUILD_JOBS` to cap compression workers or `REGICIDE_EXPORT_JOBS` to cap x86_64 export workers. Both values must be positive integers, and export concurrency must be between 1 and 4. For example:
+
+```bash
+REGICIDE_BUILD_JOBS=8 REGICIDE_EXPORT_JOBS=2 \
+  DAGGER_PROGRESS=plain dagger run python build-system/dagger_pipeline.py --plain --extreme
+```
+
+After a successful build, metrics are written under `build-system/arch/output/` as `regicide-build-metrics.json` for x86_64, `regicide-build-metrics-arm64.json` for ARM64, and `regicide-build-metrics-wsl.json` for WSL. The JSON schema contains `profile` (`default` or `extreme`), integer `build_jobs` and `export_jobs` worker counts, `stages_seconds` mapping stage names to durations in seconds, numeric `total_seconds`, and `artifacts_bytes` mapping artifact names to sizes in bytes. Metrics contain no secrets or host paths.
+
+### Current verification blocker
+
+On 2026-11-22, no new performance measurements were produced. `docker info` could not connect to `unix:///var/run/docker.sock` (`dial unix /var/run/docker.sock: connect: no such file or directory`), and Dagger could not start its local engine. The same-source benchmark, artifact validation, disposable-VM checks, and bare-metal certification remain unclaimed. See [STATUS.md](STATUS.md) for source-gate results and full runtime diagnostics.
+
 ---
 
 ## 🪟 WSL Build
@@ -310,9 +335,12 @@ To replace the base rootfs with a newer release tarball:
 sudo regicide-image fetch https://example.com/regicide-arch.tar.xz \
   --checksum-url https://example.com/regicide-arch.tar.xz.sha256
 
-# Install it into /roots
-sudo regicide-image install /var/cache/regicide-image/regicide-arch.tar.xz
+# Install it into /roots using the SHA256 digest from the trusted release source
+sudo regicide-image install /var/cache/regicide-image/regicide-arch.tar.xz \
+  --checksum "$EXPECTED_SHA256"
 ```
+
+Set `EXPECTED_SHA256` to the expected digest before installation. The development-only `--allow-unverified` option explicitly bypasses verification and must not be used for release images.
 
 This extracts the tarball into `/roots` and reseeds the overlay subvolumes so the next boot uses the new base system while preserving user data on the HOME partition.
 
