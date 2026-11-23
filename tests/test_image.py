@@ -404,6 +404,89 @@ class ImageTests(unittest.TestCase):
                 image.install_tarball(archive_path, self.tmpdir.name, reseed=False)
         self.assertFalse((roots_path / "inside/escaped").exists())
 
+    def test_install_tarball_rejects_duplicate_symlink_and_file_paths(self):
+        cases = (
+            ("absolute-link-first", False, "payload", "payload", True),
+            ("absolute-file-first", False, "payload", "payload", False),
+            ("relative-link-first", True, "payload", "payload", True),
+            ("relative-file-first", True, "payload", "payload", False),
+            ("normalized-link-first", False, "payload/", "./payload", True),
+            ("normalized-file-first", False, "./payload", "payload/", False),
+        )
+        for name, relative, symlink_name, file_name, symlink_first in cases:
+            with self.subTest(name=name):
+                case_path = Path(self.tmpdir.name) / name
+                roots_path = case_path / "roots"
+                roots_path.mkdir(parents=True)
+                original = roots_path / "payload"
+                original.write_bytes(b"destination original")
+                target = roots_path / "target" if relative else case_path / "outside-target"
+                target.write_bytes(b"external original")
+                archive_path = image.CACHE_DIR / f"duplicate-{name}.tar"
+                with tarfile.open(archive_path, "w") as archive:
+                    symlink = tarfile.TarInfo(symlink_name)
+                    symlink.type = tarfile.SYMTYPE
+                    symlink.linkname = "target" if relative else str(target)
+                    member = tarfile.TarInfo(file_name)
+                    payload = b"overwritten"
+                    member.size = len(payload)
+                    entries = (
+                        ((symlink, None), (member, io.BytesIO(payload)))
+                        if symlink_first
+                        else ((member, io.BytesIO(payload)), (symlink, None))
+                    )
+                    for entry, data in entries:
+                        archive.addfile(entry, data)
+                with mock.patch.object(rc, "is_btrfs", return_value=True):
+                    with mock.patch.object(rc, "die", wraps=rc.die) as mock_die:
+                        with self.assertRaises(SystemExit):
+                            image.install_tarball(archive_path, roots_path, reseed=False)
+                self.assertIn("symlink path", mock_die.call_args.args[0].lower())
+                self.assertEqual(target.read_bytes(), b"external original")
+                self.assertEqual(original.read_bytes(), b"destination original")
+                self.assertEqual(list(roots_path.glob(".regicide-image-*")), [])
+                self.assertEqual(list(roots_path.glob(".regicide-backup-*")), [])
+
+    def test_install_tarball_rejects_duplicate_symlinks_with_different_targets(self):
+        case_path = Path(self.tmpdir.name) / "duplicate-symlinks"
+        roots_path = case_path / "roots"
+        roots_path.mkdir(parents=True)
+        original = roots_path / "payload"
+        original.write_bytes(b"destination original")
+        targets = [case_path / "outside-one", case_path / "outside-two"]
+        for target in targets:
+            target.write_bytes(b"external original")
+        archive_path = image.CACHE_DIR / "duplicate-symlinks.tar"
+        with tarfile.open(archive_path, "w") as archive:
+            for target in targets:
+                symlink = tarfile.TarInfo("payload")
+                symlink.type = tarfile.SYMTYPE
+                symlink.linkname = str(target)
+                archive.addfile(symlink)
+        with mock.patch.object(rc, "is_btrfs", return_value=True):
+            with mock.patch.object(rc, "die", wraps=rc.die) as mock_die:
+                with self.assertRaises(SystemExit):
+                    image.install_tarball(archive_path, roots_path, reseed=False)
+        self.assertIn("duplicate archive symlink path", mock_die.call_args.args[0].lower())
+        for target in targets:
+            self.assertEqual(target.read_bytes(), b"external original")
+        self.assertEqual(original.read_bytes(), b"destination original")
+        self.assertEqual(list(roots_path.glob(".regicide-image-*")), [])
+        self.assertEqual(list(roots_path.glob(".regicide-backup-*")), [])
+
+    def test_install_tarball_allows_duplicate_regular_files(self):
+        roots_path = Path(self.tmpdir.name) / "duplicate-regular-files"
+        roots_path.mkdir()
+        archive_path = image.CACHE_DIR / "duplicate-regular-files.tar"
+        with tarfile.open(archive_path, "w") as archive:
+            for payload in (b"first", b"second"):
+                member = tarfile.TarInfo("payload")
+                member.size = len(payload)
+                archive.addfile(member, io.BytesIO(payload))
+        with mock.patch.object(rc, "is_btrfs", return_value=True):
+            image.install_tarball(archive_path, roots_path, reseed=False)
+        self.assertEqual((roots_path / "payload").read_bytes(), b"second")
+
     def test_install_tarball_rejects_special_files(self):
         for index, member_type in enumerate(
             (tarfile.CHRTYPE, tarfile.BLKTYPE, tarfile.FIFOTYPE)
