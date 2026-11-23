@@ -2,7 +2,7 @@
 
 Date: 2026-11-22
 
-Source under test: `b11be0f8defe91bd55c90827666497a1cf2bdd15` plus documentation-only changes.
+Source under test: `a138d59` plus the final contained absolute image-link compatibility fix.
 
 ## Outcome
 
@@ -48,14 +48,22 @@ DAGGER_PROGRESS=plain dagger run python build-system/dagger_pipeline.py --plain 
 
 ## Source gate evidence
 
-- `uv run --extra dev python -m pytest`: 159 collected, 157 passed, 2 skipped in 3.76 seconds.
-- `uv run --extra dev python -m pytest -rs`: repeated the suite with 157 passed and 2 skipped in 3.71 seconds, and confirmed both skip reasons.
+- `uv run --extra dev python -m pytest`: 164 collected, 162 passed, 2 skipped in 3.86 seconds.
+- `uv run --extra dev python -m pytest -rs`: repeated the suite with 162 passed and 2 skipped in 3.85 seconds, and confirmed both skip reasons.
 - Allowed environment-only skips: `tests/test_ab_root_integration.py:51` and `tests/test_integration.py:83`, both `Requires root for loop device mounts`.
-- The combined suite includes the updater tests and 33 performance tests. The non-performance tests contributed 124 passes and the two environment-only skips.
-- `python -m py_compile build-system/performance.py build-system/dagger_common.py build-system/dagger_pipeline.py build-system/dagger_pipeline_arm64.py build-system/dagger_pipeline_wsl.py`: passed for all five files.
+- The combined suite includes the updater tests and 33 performance tests. The non-performance tests contributed 129 passes and the two environment-only skips.
+- `python -m py_compile src/regicide_update/image.py tests/test_image.py build-system/performance.py build-system/dagger_common.py build-system/dagger_pipeline.py build-system/dagger_pipeline_arm64.py build-system/dagger_pipeline_wsl.py`: passed for all seven files.
 - `python -m compileall src tests build-system`: passed.
 - Changed shell files: 0. `bash -n` and ShellCheck were therefore not applicable.
 - `git diff --check`: passed.
+
+## Final image-link compatibility fix
+
+- Absolute symlink and hardlink targets are now validated relative to the image destination rather than the host root. Relative symlink and hardlink target semantics are unchanged.
+- Member-path containment resolves the destination parent without following the final member itself. Direct upgrades can therefore replace an existing `opt -> /usr/opt` while parent symlink pivots and link-target escapes remain rejected.
+- Real archive regressions prove that `opt -> /usr/opt` installs with its link text preserved, absolute hardlinks remain hardlinks, nested relative symlinks remain usable, and absolute-target escapes are rejected. A populated-old-root upgrade also verifies real `usr/opt` replacement, old payload removal, and staging and backup cleanup without extraction through the old final symlink.
+- Existing traversal, internal-container, archive-symlink, destination-symlink, rollback, and special-file rejection coverage remains green.
+- The focused image suite passed with 46 tests and 21 subtests. Before the fixes, the absolute symlink and hardlink tests failed with `LinkOutsideDestinationError`, and the populated-old-root upgrade failed with `OutsideDestinationError`; the escape and relative-link controls passed.
 
 ## Performance Task 6 and certification gaps
 
