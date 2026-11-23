@@ -67,7 +67,7 @@ Extreme artifacts will be larger and may use substantially more CPU, memory, dis
 
 `REGICIDE_BUILD_JOBS` overrides the compression worker count. `REGICIDE_EXPORT_JOBS` overrides x86_64 export concurrency.
 
-Both values must be positive integers. Invalid or zero values fail before a build starts. Export concurrency is capped at four to avoid recreating large-export transport failures. Without an override, extreme mode uses all available CPUs for compression and up to four export workers.
+Both values must be positive integers. Invalid or zero values fail before a build starts. Export concurrency is capped at four to avoid recreating large-export transport failures. Without an override, extreme mode uses all available CPUs for parallel xz and SquashFS compression and up to four export workers. WSL gzip remains single-threaded.
 
 ## Metrics
 
