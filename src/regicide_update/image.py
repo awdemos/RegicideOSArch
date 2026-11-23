@@ -252,11 +252,24 @@ def install_tarball(image: Path, roots_mount: str, reseed: bool = True) -> None:
             try:
                 with tarfile.open(image, mode="r:*") as archive:
                     members = archive.getmembers()
-                    archive_symlinks = {
-                        str(PurePosixPath(member.name))
-                        for member in members
-                        if member.issym()
-                    }
+                    archive_symlinks = set()
+                    archive_non_symlinks = set()
+                    for member in members:
+                        member_name = str(PurePosixPath(member.name))
+                        if member.issym():
+                            if member_name in archive_symlinks:
+                                raise tarfile.TarError(
+                                    f"Duplicate archive symlink path: {member_name}"
+                                )
+                            archive_symlinks.add(member_name)
+                        else:
+                            archive_non_symlinks.add(member_name)
+                    conflicting_paths = archive_symlinks & archive_non_symlinks
+                    if conflicting_paths:
+                        raise tarfile.TarError(
+                            "Archive symlink path conflicts with another member: "
+                            f"{min(conflicting_paths)}"
+                        )
                     for member in members:
                         _validate_archive_member(
                             member, roots_path, archive_symlinks, container_names
