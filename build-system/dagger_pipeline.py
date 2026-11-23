@@ -26,6 +26,7 @@ from pathlib import Path
 import dagger
 
 import dagger_common
+import performance
 
 
 # Small built-in wordlists for memorable adjective-noun passphrases.
@@ -159,9 +160,12 @@ async def build_arch_cosmic(
     client: dagger.Client,
     enable_nvidia: bool = True,
     defer_flatpaks: bool = True,
+    profile: performance.PerformanceProfile | None = None,
 ) -> dagger.Container:
     """Build RegicideOSArch COSMIC rootfs in an Arch Linux container."""
 
+    if profile is None:
+        profile = performance.PerformanceProfile.from_environment(False)
     src = dagger_common.project_source_directory(client)
     base = dagger_common.arch_base_container(client)
 
@@ -188,13 +192,13 @@ async def build_arch_cosmic(
     # post-install.d/99-finalize.sh already runs mkinitcpio -P; the encrypted
     # image builder also runs it inside the chroot. Do not regenerate it here.
 
-    # Compress the intermediate tarball with xz. The extra CPU cost is
-    # acceptable because it drastically reduces export time and the
-    # downstream QCOW2 builders consume the .tar.xz format directly.
+    # Compress the intermediate tarball with xz because the downstream QCOW2
+    # builders consume the .tar.xz format directly. Extreme builds favor speed.
     return dagger_common.create_rootfs_tarball(
         with_post,
         "regicide-arch.tar.xz",
         compression="xz",
+        profile=profile,
     )
 
 
@@ -203,6 +207,7 @@ async def build_iso(
     tarball: dagger.File,
     compression_level: int = 15,
     processors: int = 4,
+    profile: performance.PerformanceProfile | None = None,
 ) -> dagger.Container:
     """Create a SquashFS image from a stage4 tarball for live ISO use.
 
@@ -212,6 +217,8 @@ async def build_iso(
     Podman/BuildKit, which is why the tarball export is chunked elsewhere.
     """
 
+    if profile is None:
+        profile = performance.PerformanceProfile.from_environment(False)
     builder = (
         client.container()
         .from_("alpine:latest@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6eec434943f8b")
@@ -231,8 +238,7 @@ async def build_iso(
         ])
         .with_exec([
             "mksquashfs", "/tmp/rootfs", "/tmp/regicide-arch.img",
-            "-comp", "zstd", "-Xcompression-level", str(compression_level),
-            "-processors", str(processors),
+            *performance.squashfs_arguments(profile, compression_level, processors),
         ])
     )
 
@@ -645,7 +651,9 @@ async def main() -> None:
         default=4,
         help="Number of processors mksquashfs may use (default: 4)",
     )
+    performance.add_performance_arguments(parser)
     args = parser.parse_args()
+    profile = performance.PerformanceProfile.from_environment(args.extreme)
 
     if args.plain:
         os.environ["DAGGER_PROGRESS"] = "plain"
@@ -677,6 +685,7 @@ async def main() -> None:
                 client,
                 enable_nvidia=not args.no_nvidia,
                 defer_flatpaks=args.defer_flatpaks,
+                profile=profile,
             )
             tarball = build_container.file("/var/tmp/regicide-arch.tar.xz")
         else:
@@ -708,6 +717,7 @@ async def main() -> None:
                 tarball,
                 compression_level=args.squashfs_compression_level,
                 processors=args.squashfs_processors,
+                profile=profile,
             )
             await export_tarball_in_chunks(
                 squashfs_container,
