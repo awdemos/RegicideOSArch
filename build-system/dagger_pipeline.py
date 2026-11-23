@@ -489,10 +489,37 @@ async def _export_file_with_retry(file: dagger.File, dest: Path) -> None:
             await asyncio.sleep(2 ** attempt)
 
 
+async def _export_chunks_parallel(
+    split_container: dagger.Container,
+    chunk_dir: str,
+    chunk_names: list[str],
+    local_path: Path,
+    export_jobs: int,
+) -> list[Path]:
+    semaphore = asyncio.Semaphore(export_jobs)
+    completed_paths: dict[str, Path] = {}
+
+    async def export_chunk(name: str) -> None:
+        local_chunk = local_path.parent / name
+        async with semaphore:
+            await _export_file_with_retry(
+                split_container.file(f"{chunk_dir}/{name}"),
+                local_chunk,
+            )
+        completed_paths[name] = local_chunk
+
+    async with asyncio.TaskGroup() as tasks:
+        for name in chunk_names:
+            tasks.create_task(export_chunk(name))
+
+    return [completed_paths[name] for name in chunk_names]
+
+
 async def export_tarball_in_chunks(
     container: dagger.Container,
     container_tar_path: str,
     local_path: Path,
+    export_jobs: int = 1,
 ) -> Path:
     """Export a large tarball in chunks to avoid Dagger fsync deadlocks/timeouts.
 
@@ -502,6 +529,9 @@ async def export_tarball_in_chunks(
     `Server error '502 Bad Gateway'` under Podman and BuildKit's fsutil
     export path.
     """
+    if not 1 <= export_jobs <= 4:
+        raise ValueError("export_jobs must be between 1 and 4")
+
     local_path = local_path.resolve()
     local_path.parent.mkdir(parents=True, exist_ok=True)
     chunk_dir = "/tmp/regicide-tarball-chunks"
@@ -522,16 +552,27 @@ async def export_tarball_in_chunks(
     if not chunk_names:
         raise RuntimeError(f"no tarball chunks produced in {chunk_dir}")
 
-    chunk_files: list[Path] = []
-    for name in chunk_names:
-        local_chunk = local_path.parent / name
-        await _export_file_with_retry(split_container.file(f"{chunk_dir}/{name}"), local_chunk)
-        chunk_files.append(local_chunk)
+    chunk_files = [local_path.parent / name for name in chunk_names]
 
     # Reassemble on the host in a streaming fashion. On failure, remove the
     # partial output and any chunks already exported so the next run starts
     # clean instead of reusing stale pieces.
     try:
+        if export_jobs == 1:
+            for name, local_chunk in zip(chunk_names, chunk_files, strict=True):
+                await _export_file_with_retry(
+                    split_container.file(f"{chunk_dir}/{name}"),
+                    local_chunk,
+                )
+        else:
+            chunk_files = await _export_chunks_parallel(
+                split_container,
+                chunk_dir,
+                chunk_names,
+                local_path,
+                export_jobs,
+            )
+
         with local_path.open("wb") as out:
             for chunk in chunk_files:
                 with chunk.open("rb") as src:
@@ -540,16 +581,15 @@ async def export_tarball_in_chunks(
                         if not data:
                             break
                         out.write(data)
+
+        total_size = local_path.stat().st_size
+        for chunk in chunk_files:
+            chunk.unlink()
     except BaseException:
         for chunk in chunk_files:
             chunk.unlink(missing_ok=True)
         local_path.unlink(missing_ok=True)
         raise
-
-    # Clean up chunk files once the tarball is complete and verified.
-    total_size = local_path.stat().st_size
-    for chunk in chunk_files:
-        chunk.unlink()
 
     print(f"Exported {len(chunk_files)} chunks ({total_size} bytes total) -> {local_path}")
     return local_path
@@ -698,6 +738,7 @@ async def main() -> None:
                 build_container,
                 "/var/tmp/regicide-arch.tar.xz",
                 out_dir / "regicide-arch.tar.xz",
+                export_jobs=profile.export_jobs,
             )
             print(f"Output: {tarball_path}")
 
@@ -723,6 +764,7 @@ async def main() -> None:
                 squashfs_container,
                 "/tmp/regicide-arch.img",
                 squashfs_path,
+                export_jobs=profile.export_jobs,
             )
         print(f"Output: {squashfs_path}")
 
