@@ -1,11 +1,17 @@
 #!/bin/bash
-# Install the regicide-workforce AI platform (BI layer + workforce layer)
-# into the rootfs. Mirrors 25-regicide-update.sh: pip install into a
-# dedicated prefix, console scripts symlinked into /usr/bin.
+# Install the optional regicide-workforce AI platform (BI + workforce layers)
+# into the rootfs. If its source assets are unavailable, skip successfully
+# before package or filesystem operations. Complete asset sets are installed
+# into a dedicated prefix with console scripts symlinked into /usr/bin.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="${SRC_DIR:-$(cd "${SCRIPT_DIR}/../../.." && pwd)}"
+
+if [[ ! -d "${REPO_ROOT}/ai-workforce/src" || ! -f "${REPO_ROOT}/ai-workforce/pyproject.toml" ]]; then
+    printf '%s\n' "Optional AI workforce assets are unavailable; skipping 56-ai-workforce stage."
+    exit 0
+fi
 
 pacman -S --needed --noconfirm --disable-download-timeout python-pip || true
 
