@@ -2,7 +2,7 @@
 
 Date: 2026-11-22
 
-Source under test: `HEAD`, the resulting `fix: reject duplicate archive symlink paths` commit. This symbolic identifier always names the actual resulting commit; use `git rev-parse HEAD` for its full SHA.
+Source under test: `HEAD`, the resulting `fix: block hardlink symlink pivots` commit. This symbolic identifier always names the actual resulting commit; use `git rev-parse HEAD` for its full SHA.
 
 ## Outcome
 
@@ -56,14 +56,22 @@ DAGGER_PROGRESS=plain dagger run python build-system/dagger_pipeline.py --plain 
 
 ## Source gate evidence
 
-- `uv run --extra dev python -m pytest`: 169 collected, 167 passed, 2 skipped in 3.68 seconds.
-- `uv run --extra dev python -m pytest -rs`: repeated the suite with 169 collected, 167 passed, and 2 skipped in 4.03 seconds, and confirmed both skip reasons.
+- `uv run --extra dev python -m pytest -rs`: 176 collected, 174 passed, 2 skipped in 3.74 seconds.
 - Allowed environment-only skips: `tests/test_ab_root_integration.py:51` and `tests/test_integration.py:83`, both `Requires root for loop device mounts`.
-- The combined suite includes the updater tests and 33 performance tests. The non-performance tests contributed 134 passes and the two environment-only skips.
-- `python -m py_compile src/regicide_update/image.py tests/test_image.py build-system/performance.py build-system/dagger_common.py build-system/dagger_pipeline.py build-system/dagger_pipeline_arm64.py build-system/dagger_pipeline_wsl.py`: passed for all seven files.
-- `python -m compileall src tests build-system`: passed.
+- The combined suite includes the updater tests and 33 performance tests. The non-performance tests contributed 141 passes and the two environment-only skips.
+- `uv run --extra dev python -m pytest tests/test_image.py -v`: 56 tests and 49 subtests passed in 3.15 seconds.
+- `uv run --extra dev python -m compileall src tests build-system`: passed.
 - `bash -n` and ShellCheck passed for `build-system/arch/post-install.d/56-ai-workforce.sh`. This security fix changes no shell files.
 - `git diff --check`: passed.
+
+## Archive-aware hardlink pivot security fix
+
+- Prevalidation and runtime extraction filtering reject every hardlink whose raw target contains a `..` path component before absolute-target handling or lexical normalization. They then reject normalized targets that are archive symlinks or descend through archive-symlink parents. If the target is absent from the archive, old-root target and parent symlinks are rejected. Archive-supplied regular-file replacement remains allowed.
+- Real archive regressions cover the pivot, hardlink, and duplicate regular-file payload exploit in both meaningful orders, nested target-parent pivots, and old-root target and parent symlinks. They assert external inode bytes and metadata, original destination entries, root metadata, and temporary-container cleanup remain unchanged.
+- Raw-parent regressions cover `pivot/../victim`, `dir/pivot/../../victim`, normalized and absolute variants, and both member orders. All 12 subtests assert external inode identity, bytes, link count, ctime where available, mode, timestamps, and destination entries remain unchanged. Before the raw-parent guard, every pivot-first variant completed without rejection and every pivot-last variant raised unmanaged `KeyError`. After the guard, the focused raw-parent and compatibility selection passed 5 tests and 16 subtests.
+- Compatibility regressions preserve valid relative and absolute hardlinks, absolute symlink chains in either order, and archive regular-file replacement of an old-root symlink target for both symlink and hardlink entries. Absolute-link normalization, escape rejection, and duplicate-path defenses remain covered.
+- Before the archive-aware fix, the six focused tests reported five failed subtests: both pivot-last cases raised unmanaged `KeyError`, the target-first absolute symlink chain was rejected, and both old-root replacement cases raised `LinkOutsideDestinationError`. After that fix, the same focused selection passed 6 tests and 10 subtests.
+- Final security review of this fix remains pending.
 
 ## Duplicate archive symlink security fix
 
