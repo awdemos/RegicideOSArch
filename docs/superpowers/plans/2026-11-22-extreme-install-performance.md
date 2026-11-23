@@ -642,6 +642,7 @@ git commit -S -m "perf: parallelize x86 artifact exports"
 ### Task 4: ARM64 and WSL Integration
 
 **Files:**
+- Modify: `build-system/dagger_common.py` (explicit options preserve ARM64's legacy tarball exclusions)
 - Modify: `build-system/dagger_pipeline_arm64.py`
 - Modify: `build-system/dagger_pipeline_wsl.py`
 - Modify: `tests/test_performance.py`
