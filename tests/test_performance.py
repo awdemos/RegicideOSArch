@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import sys
@@ -12,7 +13,128 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "build-system"))
 
+import dagger_common
+import dagger_pipeline
 import performance
+
+
+class RecordingContainer:
+    def __init__(self):
+        self.commands = []
+
+    def from_(self, image):
+        return self
+
+    def with_exec(self, command, **kwargs):
+        self.commands.append(command)
+        return self
+
+    def with_file(self, path, source):
+        return self
+
+    def with_mounted_cache(self, path, cache):
+        return self
+
+    def without_mount(self, path):
+        return self
+
+
+class RecordingClient:
+    def __init__(self):
+        self.builder = RecordingContainer()
+
+    def container(self):
+        return self.builder
+
+    def cache_volume(self, name):
+        return object()
+
+
+def test_rootfs_tarball_uses_extreme_xz():
+    with mock.patch.dict(os.environ, {}, clear=True), mock.patch("os.cpu_count", return_value=16):
+        profile = performance.PerformanceProfile.from_environment(True)
+        container = RecordingContainer()
+        result = dagger_common.create_rootfs_tarball(
+            container,
+            "regicide-arch.tar.xz",
+            compression="xz",
+            profile=profile,
+        )
+
+    assert result is container
+    assert "XZ_OPT='-T16 -1' tar -cpJf" in container.commands[0][2]
+
+
+def test_rootfs_tarball_default_behavior_is_unchanged():
+    with mock.patch.dict(os.environ, {}, clear=True), mock.patch("os.cpu_count", return_value=16):
+        container = RecordingContainer()
+        result = dagger_common.create_rootfs_tarball(container, "regicide-arch.tar.xz")
+
+    assert result is container
+    assert container.commands == [[
+        "bash",
+        "-c",
+        "mkdir -p /var/tmp/regicide-root && "
+        "tar -cpJf /var/tmp/regicide-arch.tar.xz "
+        "--exclude=/dev --exclude=/proc --exclude=/sys --exclude=/run "
+        "--exclude=/tmp --exclude=/var/tmp --exclude=/src --exclude=/work "
+        "--exclude=/var/cache/pacman/pkg --exclude=/var/lib/pacman/sync "
+        "--exclude=/regicide-arch.img --exclude=/regicide-arch.qcow2 "
+        "--exclude=/regicide-arch.tar --exclude=/regicide-arch.tar.xz "
+        "--exclude=/regicide-arch.tar.gz /",
+    ]]
+
+
+def test_rootfs_tarball_uses_extreme_gzip():
+    with mock.patch.dict(os.environ, {}, clear=True), mock.patch("os.cpu_count", return_value=16):
+        profile = performance.PerformanceProfile.from_environment(True)
+        container = RecordingContainer()
+        result = dagger_common.create_rootfs_tarball(
+            container,
+            "regicide-arch.tar.gz",
+            compression="gzip",
+            profile=profile,
+        )
+
+    assert result is container
+    assert "GZIP=-1 tar -czpf /var/tmp/regicide-arch.tar.gz" in container.commands[0][2]
+
+
+def test_rootfs_tarball_rejects_unsupported_compression():
+    container = RecordingContainer()
+    with mock.patch.dict(os.environ, {}, clear=True):
+        with pytest.raises(ValueError, match="Unsupported compression: bzip2"):
+            dagger_common.create_rootfs_tarball(
+                container,
+                "regicide-arch.tar.bz2",
+                compression="bzip2",
+            )
+    assert container.commands == []
+
+
+@pytest.mark.parametrize(
+    ("extreme", "level", "processors"),
+    [(False, "15", "4"), (True, "1", "16")],
+)
+def test_x86_squashfs_arguments_follow_profile(extreme, level, processors):
+    with mock.patch.dict(os.environ, {}, clear=True), mock.patch("os.cpu_count", return_value=16):
+        profile = performance.PerformanceProfile.from_environment(extreme)
+        client = RecordingClient()
+        result = asyncio.run(dagger_pipeline.build_iso(
+            client,
+            object(),
+            compression_level=15,
+            processors=4,
+            profile=profile,
+        ))
+
+    assert result is client.builder
+    command = next(command for command in client.builder.commands if command[0] == "mksquashfs")
+    assert command == [
+        "mksquashfs", "/tmp/rootfs", "/tmp/regicide-arch.img",
+        "-comp", "zstd", "-Xcompression-level", level,
+        "-processors", processors,
+    ]
 
 
 def test_default_and_extreme_profiles():
