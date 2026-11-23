@@ -1,4 +1,5 @@
 import asyncio
+import inspect
 import json
 import os
 import sys
@@ -15,6 +16,8 @@ sys.path.insert(0, str(ROOT / "build-system"))
 
 import dagger_common
 import dagger_pipeline
+import dagger_pipeline_arm64
+import dagger_pipeline_wsl
 import performance
 
 
@@ -32,6 +35,15 @@ class RecordingContainer:
     def with_file(self, path, source):
         return self
 
+    def with_env_variable(self, name, value):
+        return self
+
+    def with_directory(self, path, source):
+        return self
+
+    def file(self, path):
+        return self
+
     def with_mounted_cache(self, path, cache):
         return self
 
@@ -47,6 +59,12 @@ class RecordingClient:
         return self.builder
 
     def cache_volume(self, name):
+        return object()
+
+    def host(self):
+        return self
+
+    def directory(self, path, exclude=None):
         return object()
 
 
@@ -91,6 +109,180 @@ class FakeExportFile:
             Path(destination).write_bytes(self.name.encode())
         finally:
             container.active -= 1
+
+
+def test_arm64_and_wsl_accept_profiles():
+    functions = (
+        dagger_pipeline_arm64.build_arch_cosmic_arm64,
+        dagger_pipeline_arm64.build_iso,
+        dagger_pipeline_wsl.build_wsl_rootfs,
+    )
+    for function in functions:
+        assert "profile" in inspect.signature(function).parameters
+
+
+@pytest.mark.parametrize(
+    ("extreme", "environment_prefix"),
+    [(False, ""), (True, "XZ_OPT='-T16 -1' ")],
+)
+def test_arm64_rootfs_tarball_follows_profile(extreme, environment_prefix):
+    client = RecordingClient()
+    with (
+        mock.patch.dict(os.environ, {}, clear=True),
+        mock.patch("os.cpu_count", return_value=16),
+        mock.patch.object(dagger_pipeline_arm64, "_load_package_list", return_value=[]),
+        mock.patch.object(
+            dagger_pipeline_arm64.dagger_common,
+            "seed_pacman_cache",
+            side_effect=lambda container, *args, **kwargs: container,
+        ),
+        mock.patch.object(
+            dagger_pipeline_arm64.dagger_common,
+            "save_pacman_cache",
+            side_effect=lambda container, *args, **kwargs: container,
+        ),
+    ):
+        profile = performance.PerformanceProfile.from_environment(extreme)
+        result = asyncio.run(dagger_pipeline_arm64.build_arch_cosmic_arm64(
+            client,
+            profile=profile,
+        ))
+
+    assert result is client.builder
+    assert client.builder.commands[-1] == [
+        "bash",
+        "-c",
+        "mkdir -p /var/tmp/regicide-root && "
+        f"{environment_prefix}tar -cpJf /var/tmp/regicide-arch.tar.xz "
+        "--exclude=/dev --exclude=/proc --exclude=/sys --exclude=/run "
+        "--exclude=/tmp --exclude=/var/tmp --exclude=/src --exclude=/work "
+        "--exclude=/regicide-arch.img --exclude=/regicide-arch.qcow2 "
+        "--exclude=/regicide-arch.tar --exclude=/regicide-arch.tar.xz /",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("extreme", "level", "processors"),
+    [(False, "19", None), (True, "1", "16")],
+)
+def test_arm64_squashfs_arguments_follow_profile(extreme, level, processors):
+    with mock.patch.dict(os.environ, {}, clear=True), mock.patch("os.cpu_count", return_value=16):
+        profile = performance.PerformanceProfile.from_environment(extreme)
+        client = RecordingClient()
+        result = asyncio.run(dagger_pipeline_arm64.build_iso(
+            client,
+            object(),
+            profile=profile,
+        ))
+
+    assert result is client.builder
+    command = next(command for command in client.builder.commands if command[0] == "mksquashfs")
+    expected = [
+        "mksquashfs", "/tmp/rootfs", "/tmp/regicide-arch.img",
+        "-comp", "zstd", "-Xcompression-level", level,
+    ]
+    if processors is not None:
+        expected.extend(["-processors", processors])
+    assert command == expected
+
+
+@pytest.mark.parametrize(
+    ("extreme", "environment_prefix"),
+    [(False, ""), (True, "GZIP=-1 ")],
+)
+def test_wsl_rootfs_tarball_follows_profile(extreme, environment_prefix):
+    container = RecordingContainer()
+    with (
+        mock.patch.dict(os.environ, {}, clear=True),
+        mock.patch("os.cpu_count", return_value=16),
+        mock.patch.object(
+            dagger_pipeline_wsl.dagger_common,
+            "project_source_directory",
+            return_value=object(),
+        ),
+        mock.patch.object(
+            dagger_pipeline_wsl.dagger_common,
+            "arch_base_container",
+            return_value=container,
+        ),
+        mock.patch.object(
+            dagger_pipeline_wsl.dagger_common,
+            "install_packages",
+            return_value=container,
+        ),
+        mock.patch.object(
+            dagger_pipeline_wsl.dagger_common,
+            "run_post_install",
+            return_value=container,
+        ),
+    ):
+        profile = performance.PerformanceProfile.from_environment(extreme)
+        result = asyncio.run(dagger_pipeline_wsl.build_wsl_rootfs(
+            object(),
+            profile=profile,
+        ))
+
+    assert result is container
+    command = container.commands[-1]
+    assert command[:2] == ["bash", "-c"]
+    assert f"&& {environment_prefix}tar -czpf /var/tmp/regicide-arch-wsl.tar.gz" in command[2]
+
+
+def test_arm64_main_constructs_and_forwards_extreme_profile():
+    client = object()
+    connection = mock.MagicMock()
+    connection.__aenter__ = mock.AsyncMock(return_value=client)
+    connection.__aexit__ = mock.AsyncMock(return_value=None)
+    tarball = mock.Mock()
+    tarball.export = mock.AsyncMock()
+    build_container = mock.Mock()
+    build_container.file.return_value = tarball
+    iso_image = mock.Mock()
+    iso_image.export = mock.AsyncMock()
+    build_rootfs = mock.AsyncMock(return_value=build_container)
+    build_iso = mock.AsyncMock(return_value=iso_image)
+
+    with (
+        mock.patch.dict(os.environ, {}, clear=True),
+        mock.patch("os.cpu_count", return_value=16),
+        mock.patch.object(sys, "argv", ["dagger_pipeline_arm64.py", "--extreme"]),
+        mock.patch.object(dagger_pipeline_arm64.dagger, "Connection", return_value=connection),
+        mock.patch.object(dagger_pipeline_arm64, "build_arch_cosmic_arm64", build_rootfs),
+        mock.patch.object(dagger_pipeline_arm64, "build_iso", build_iso),
+    ):
+        asyncio.run(dagger_pipeline_arm64.main())
+
+    rootfs_profile = build_rootfs.await_args.kwargs["profile"]
+    iso_profile = build_iso.await_args.kwargs["profile"]
+    assert rootfs_profile.extreme is True
+    assert iso_profile is rootfs_profile
+    assert build_rootfs.await_args.kwargs["defer_flatpaks"] is True
+
+
+def test_wsl_main_constructs_and_forwards_extreme_profile():
+    client = object()
+    connection = mock.MagicMock()
+    connection.__aenter__ = mock.AsyncMock(return_value=client)
+    connection.__aexit__ = mock.AsyncMock(return_value=None)
+    tarball = mock.Mock()
+    tarball.export = mock.AsyncMock()
+    container = mock.Mock()
+    container.file.return_value = tarball
+    build_rootfs = mock.AsyncMock(return_value=container)
+
+    with (
+        mock.patch.dict(os.environ, {}, clear=True),
+        mock.patch("os.cpu_count", return_value=16),
+        mock.patch.object(sys, "argv", ["dagger_pipeline_wsl.py", "--extreme"]),
+        mock.patch.object(dagger_pipeline_wsl.dagger, "Connection", return_value=connection),
+        mock.patch.object(dagger_pipeline_wsl, "build_wsl_rootfs", build_rootfs),
+        mock.patch.object(Path, "mkdir"),
+    ):
+        asyncio.run(dagger_pipeline_wsl.main())
+
+    profile = build_rootfs.await_args.kwargs["profile"]
+    assert profile.extreme is True
+    assert build_rootfs.await_args.kwargs["defer_flatpaks"] is True
 
 
 def test_rootfs_tarball_uses_extreme_xz():
