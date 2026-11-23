@@ -2,11 +2,19 @@
 
 Date: 2026-11-22
 
-Source under test: `a138d59` plus the final contained absolute image-link compatibility fix.
+Source under test: `0f22440` and its documentation-only amendments, including the final contained absolute image-link compatibility fix and the optional AI workforce missing-asset guard.
 
 ## Outcome
 
 Source certification passed. End-to-end build certification is blocked because the container API is unavailable. This is not an artifact, disposable-VM, or bare-metal certification.
+
+## Optional AI workforce asset fix
+
+A user-reported separate Arch build reached the post-install stage but failed in `build-system/arch/post-install.d/56-ai-workforce.sh`: the isolated source did not contain the untracked AI workforce assets, so `cp -r /src/ai-workforce/src` failed after `pacman` had already run.
+
+- The script now checks for `ai-workforce/src` and `ai-workforce/pyproject.toml` immediately after computing `REPO_ROOT`, before `pacman` or any filesystem modification. If either is absent, it prints a clear optional-assets skip message and exits 0. Complete asset sets retain the existing install behavior.
+- A hermetic regression test runs the real script against an empty temporary `SRC_DIR` with failing sentinel package and filesystem executables. It verifies exit 0, the skip message, no system or package operations, and the static ordering of the guard before `pacman`.
+- The separate build reached post-install, but a fresh successful rebuild has not yet been verified. All infrastructure blockers below remain unchanged, and no new build or runtime certification is claimed.
 
 ## Runtime and build gate
 
@@ -48,13 +56,13 @@ DAGGER_PROGRESS=plain dagger run python build-system/dagger_pipeline.py --plain 
 
 ## Source gate evidence
 
-- `uv run --extra dev python -m pytest`: 164 collected, 162 passed, 2 skipped in 3.86 seconds.
-- `uv run --extra dev python -m pytest -rs`: repeated the suite with 162 passed and 2 skipped in 3.85 seconds, and confirmed both skip reasons.
+- `uv run --extra dev python -m pytest`: 166 collected, 164 passed, 2 skipped in 3.73 seconds.
+- `uv run --extra dev python -m pytest -rs`: repeated the suite with 166 collected, 164 passed, and 2 skipped in 3.77 seconds, and confirmed both skip reasons.
 - Allowed environment-only skips: `tests/test_ab_root_integration.py:51` and `tests/test_integration.py:83`, both `Requires root for loop device mounts`.
-- The combined suite includes the updater tests and 33 performance tests. The non-performance tests contributed 129 passes and the two environment-only skips.
+- The combined suite includes the updater tests and 33 performance tests. The non-performance tests contributed 131 passes and the two environment-only skips.
 - `python -m py_compile src/regicide_update/image.py tests/test_image.py build-system/performance.py build-system/dagger_common.py build-system/dagger_pipeline.py build-system/dagger_pipeline_arm64.py build-system/dagger_pipeline_wsl.py`: passed for all seven files.
 - `python -m compileall src tests build-system`: passed.
-- Changed shell files: 0. `bash -n` and ShellCheck were therefore not applicable.
+- Changed shell files: 1 (`build-system/arch/post-install.d/56-ai-workforce.sh`). `bash -n` and ShellCheck passed.
 - `git diff --check`: passed.
 
 ## Final image-link compatibility fix
