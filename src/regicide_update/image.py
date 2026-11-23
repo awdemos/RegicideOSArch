@@ -5,6 +5,7 @@ import contextlib
 import hashlib
 import http.client
 import os
+import posixpath
 import re
 import shutil
 import tarfile
@@ -132,6 +133,7 @@ def _validate_archive_member(
     member: tarfile.TarInfo,
     destination: Path,
     archive_symlinks: set[str],
+    archive_members: set[str],
     excluded_names: set[str],
 ) -> None:
     member_path = PurePosixPath(member.name)
@@ -160,17 +162,33 @@ def _validate_archive_member(
 
     if member.islnk() or member.issym():
         link_path = PurePosixPath(member.linkname)
+        if member.islnk() and ".." in link_path.parts:
+            raise tarfile.LinkOutsideDestinationError(member, member.linkname)
         base = destination / member_path.parent if member.issym() else destination
         if link_path.is_absolute():
             base = destination
             link_path = link_path.relative_to(link_path.anchor)
-        target = (base / link_path).resolve()
+        target = Path(posixpath.normpath(base / link_path))
         try:
             relative_target = target.relative_to(destination)
         except ValueError as e:
             raise tarfile.LinkOutsideDestinationError(member, str(target)) from e
         if relative_target.parts and relative_target.parts[0] in excluded_names:
             raise tarfile.LinkOutsideDestinationError(member, str(target))
+        if member.islnk():
+            archive_target = PurePosixPath(posixpath.normpath(link_path))
+            target_paths = (archive_target, *archive_target.parents)
+            for target_path in target_paths:
+                if target_path == PurePosixPath("."):
+                    continue
+                if str(target_path) in archive_symlinks:
+                    raise tarfile.LinkOutsideDestinationError(member, str(target))
+            if str(archive_target) not in archive_members:
+                for target_path in target_paths:
+                    if target_path == PurePosixPath("."):
+                        continue
+                    if (destination / target_path).is_symlink():
+                        raise tarfile.LinkOutsideDestinationError(member, str(target))
 
 
 class _HandoffError(OSError):
@@ -270,9 +288,14 @@ def install_tarball(image: Path, roots_mount: str, reseed: bool = True) -> None:
                             "Archive symlink path conflicts with another member: "
                             f"{min(conflicting_paths)}"
                         )
+                    archive_members = archive_symlinks | archive_non_symlinks
                     for member in members:
                         _validate_archive_member(
-                            member, roots_path, archive_symlinks, container_names
+                            member,
+                            roots_path,
+                            archive_symlinks,
+                            archive_members,
+                            container_names,
                         )
                         if member.islnk():
                             link_path = PurePosixPath(member.linkname)
@@ -284,7 +307,11 @@ def install_tarball(image: Path, roots_mount: str, reseed: bool = True) -> None:
                     def containment_filter(member: tarfile.TarInfo, dest_path: str):
                         destination = Path(dest_path).resolve()
                         _validate_archive_member(
-                            member, destination, archive_symlinks, container_names
+                            member,
+                            destination,
+                            archive_symlinks,
+                            archive_members,
+                            container_names,
                         )
                         return member
 
