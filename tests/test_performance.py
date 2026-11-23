@@ -111,6 +111,22 @@ class FakeExportFile:
             container.active -= 1
 
 
+def _export_bytes(contents):
+    async def export(destination):
+        output = Path(destination)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(contents)
+
+    return export
+
+
+def _connected_client(client):
+    connection = mock.MagicMock()
+    connection.__aenter__ = mock.AsyncMock(return_value=client)
+    connection.__aexit__ = mock.AsyncMock(return_value=None)
+    return connection
+
+
 def test_arm64_and_wsl_accept_profiles():
     functions = (
         dagger_pipeline_arm64.build_arch_cosmic_arm64,
@@ -228,27 +244,38 @@ def test_wsl_rootfs_tarball_follows_profile(extreme, environment_prefix):
     assert f"&& {environment_prefix}tar -czpf /var/tmp/regicide-arch-wsl.tar.gz" in command[2]
 
 
-def test_arm64_main_constructs_and_forwards_extreme_profile():
+def test_arm64_main_constructs_and_forwards_extreme_profile(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
     client = object()
-    connection = mock.MagicMock()
-    connection.__aenter__ = mock.AsyncMock(return_value=client)
-    connection.__aexit__ = mock.AsyncMock(return_value=None)
+    connection = _connected_client(client)
     tarball = mock.Mock()
-    tarball.export = mock.AsyncMock()
+    tarball.export = _export_bytes(b"rootfs")
     build_container = mock.Mock()
     build_container.file.return_value = tarball
     iso_image = mock.Mock()
-    iso_image.export = mock.AsyncMock()
+    iso_image.export = _export_bytes(b"squashfs")
     build_rootfs = mock.AsyncMock(return_value=build_container)
     build_iso = mock.AsyncMock(return_value=iso_image)
 
+    async def build_qcow2(**kwargs):
+        kwargs["output_path"].write_bytes(b"qcow2")
+
+    qcow2_builder = mock.AsyncMock(side_effect=build_qcow2)
+    qcow2_path = tmp_path / "regicide-arm64.qcow2"
     with (
         mock.patch.dict(os.environ, {}, clear=True),
         mock.patch("os.cpu_count", return_value=16),
-        mock.patch.object(sys, "argv", ["dagger_pipeline_arm64.py", "--extreme"]),
+        mock.patch.object(sys, "argv", [
+            "dagger_pipeline_arm64.py",
+            "--extreme",
+            "--qcow2",
+            "--qcow2-output",
+            str(qcow2_path),
+        ]),
         mock.patch.object(dagger_pipeline_arm64.dagger, "Connection", return_value=connection),
         mock.patch.object(dagger_pipeline_arm64, "build_arch_cosmic_arm64", build_rootfs),
         mock.patch.object(dagger_pipeline_arm64, "build_iso", build_iso),
+        mock.patch.object(dagger_pipeline_arm64, "build_qcow2_locally", qcow2_builder),
     ):
         asyncio.run(dagger_pipeline_arm64.main())
 
@@ -258,14 +285,23 @@ def test_arm64_main_constructs_and_forwards_extreme_profile():
     assert iso_profile is rootfs_profile
     assert build_rootfs.await_args.kwargs["defer_flatpaks"] is True
 
+    out_dir = tmp_path / "build-system" / "arch" / "output"
+    metrics_path = out_dir / performance.METRICS_FILENAMES["arm64"]
+    payload = json.loads(metrics_path.read_text())
+    assert payload["stages_seconds"].keys() == {"rootfs", "squashfs", "qcow2"}
+    assert payload["artifacts_bytes"] == {
+        "rootfs_tarball": 6,
+        "squashfs": 8,
+        "qcow2": 5,
+    }
+    assert f"Build metrics: {Path('build-system/arch/output') / metrics_path.name}" in capsys.readouterr().out
 
-def test_wsl_main_constructs_and_forwards_extreme_profile():
+
+def test_wsl_main_constructs_and_forwards_extreme_profile(tmp_path, capsys):
     client = object()
-    connection = mock.MagicMock()
-    connection.__aenter__ = mock.AsyncMock(return_value=client)
-    connection.__aexit__ = mock.AsyncMock(return_value=None)
+    connection = _connected_client(client)
     tarball = mock.Mock()
-    tarball.export = mock.AsyncMock()
+    tarball.export = _export_bytes(b"wsl-rootfs")
     container = mock.Mock()
     container.file.return_value = tarball
     build_rootfs = mock.AsyncMock(return_value=container)
@@ -274,15 +310,182 @@ def test_wsl_main_constructs_and_forwards_extreme_profile():
         mock.patch.dict(os.environ, {}, clear=True),
         mock.patch("os.cpu_count", return_value=16),
         mock.patch.object(sys, "argv", ["dagger_pipeline_wsl.py", "--extreme"]),
+        mock.patch.object(dagger_pipeline_wsl, "__file__", str(tmp_path / "build-system" / "dagger_pipeline_wsl.py")),
         mock.patch.object(dagger_pipeline_wsl.dagger, "Connection", return_value=connection),
         mock.patch.object(dagger_pipeline_wsl, "build_wsl_rootfs", build_rootfs),
-        mock.patch.object(Path, "mkdir"),
     ):
         asyncio.run(dagger_pipeline_wsl.main())
 
     profile = build_rootfs.await_args.kwargs["profile"]
     assert profile.extreme is True
     assert build_rootfs.await_args.kwargs["defer_flatpaks"] is True
+
+    out_dir = tmp_path / "build-system" / "arch" / "output"
+    metrics_path = out_dir / performance.METRICS_FILENAMES["wsl"]
+    payload = json.loads(metrics_path.read_text())
+    assert payload["stages_seconds"].keys() == {"rootfs"}
+    assert payload["artifacts_bytes"] == {"wsl_rootfs": 10}
+    assert f"Build metrics: {metrics_path}" in capsys.readouterr().out
+
+
+def test_wsl_failed_export_does_not_write_success_metrics(tmp_path, capsys):
+    connection = _connected_client(object())
+    tarball = mock.Mock()
+    tarball.export = mock.AsyncMock(side_effect=RuntimeError("export failed"))
+    container = mock.Mock()
+    container.file.return_value = tarball
+
+    with (
+        mock.patch.dict(os.environ, {}, clear=True),
+        mock.patch.object(sys, "argv", ["dagger_pipeline_wsl.py"]),
+        mock.patch.object(dagger_pipeline_wsl, "__file__", str(tmp_path / "build-system" / "dagger_pipeline_wsl.py")),
+        mock.patch.object(dagger_pipeline_wsl.dagger, "Connection", return_value=connection),
+        mock.patch.object(
+            dagger_pipeline_wsl,
+            "build_wsl_rootfs",
+            mock.AsyncMock(return_value=container),
+        ),
+    ):
+        with pytest.raises(RuntimeError, match="export failed"):
+            asyncio.run(dagger_pipeline_wsl.main())
+
+    out_dir = tmp_path / "build-system" / "arch" / "output"
+    assert not (out_dir / performance.METRICS_FILENAMES["wsl"]).exists()
+    output = capsys.readouterr().out
+    assert "Output:" not in output
+    assert "Build metrics:" not in output
+
+
+def test_x86_main_registers_all_stages_and_artifacts(tmp_path, capsys):
+    client = mock.MagicMock()
+    connection = _connected_client(client)
+    build_container = mock.Mock()
+    build_container.file.return_value = mock.Mock()
+    build_rootfs = mock.AsyncMock(return_value=build_container)
+    build_iso = mock.AsyncMock(return_value=mock.Mock())
+    live_iso = mock.Mock()
+    live_iso.export = _export_bytes(b"iso")
+    build_live_iso = mock.AsyncMock(return_value=live_iso)
+
+    async def export_chunks(container, container_tar_path, local_path, export_jobs):
+        output = Path(local_path)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        contents = b"rootfs" if container_tar_path.endswith(".tar.xz") else b"squashfs"
+        output.write_bytes(contents)
+        return output
+
+    chunked_export = mock.AsyncMock(side_effect=export_chunks)
+
+    async def build_qcow2(**kwargs):
+        kwargs["output_path"].write_bytes(b"qcow2")
+
+    qcow2_builder = mock.AsyncMock(side_effect=build_qcow2)
+    qcow2_path = tmp_path / "regicide-x86.qcow2"
+    with (
+        mock.patch.dict(os.environ, {}, clear=True),
+        mock.patch("os.cpu_count", return_value=16),
+        mock.patch.object(sys, "argv", [
+            "dagger_pipeline.py",
+            "--extreme",
+            "--iso",
+            "--qcow2",
+            "--qcow2-output",
+            str(qcow2_path),
+        ]),
+        mock.patch.object(dagger_pipeline, "__file__", str(tmp_path / "build-system" / "dagger_pipeline.py")),
+        mock.patch.object(dagger_pipeline.dagger, "Connection", return_value=connection),
+        mock.patch.object(dagger_pipeline, "_check_container_runtime"),
+        mock.patch.object(dagger_pipeline, "_stop_dagger_engine"),
+        mock.patch.object(dagger_pipeline, "build_arch_cosmic", build_rootfs),
+        mock.patch.object(dagger_pipeline, "build_iso", build_iso),
+        mock.patch.object(dagger_pipeline, "build_live_iso", build_live_iso),
+        mock.patch.object(dagger_pipeline, "export_tarball_in_chunks", chunked_export),
+        mock.patch.object(dagger_pipeline, "build_qcow2_locally", qcow2_builder),
+    ):
+        asyncio.run(dagger_pipeline.main())
+
+    out_dir = tmp_path / "build-system" / "arch" / "output"
+    metrics_path = out_dir / performance.METRICS_FILENAMES["x86_64"]
+    metrics_text = metrics_path.read_text()
+    payload = json.loads(metrics_text)
+    assert payload["profile"] == "extreme"
+    assert payload["build_jobs"] == 16
+    assert payload["export_jobs"] == 4
+    assert payload["stages_seconds"].keys() == {"rootfs", "squashfs", "iso", "qcow2"}
+    assert payload["artifacts_bytes"] == {
+        "rootfs_tarball": 6,
+        "squashfs": 8,
+        "live_iso": 3,
+        "qcow2": 5,
+    }
+    assert str(tmp_path) not in metrics_text
+    assert f"Build metrics: {metrics_path}" in capsys.readouterr().out
+
+
+def test_x86_failed_export_does_not_write_success_metrics(tmp_path, capsys):
+    connection = _connected_client(mock.MagicMock())
+    build_container = mock.Mock()
+    build_container.file.return_value = mock.Mock()
+    build_iso = mock.AsyncMock()
+
+    with (
+        mock.patch.dict(os.environ, {}, clear=True),
+        mock.patch.object(sys, "argv", ["dagger_pipeline.py"]),
+        mock.patch.object(dagger_pipeline, "__file__", str(tmp_path / "build-system" / "dagger_pipeline.py")),
+        mock.patch.object(dagger_pipeline.dagger, "Connection", return_value=connection),
+        mock.patch.object(dagger_pipeline, "_check_container_runtime"),
+        mock.patch.object(
+            dagger_pipeline,
+            "build_arch_cosmic",
+            mock.AsyncMock(return_value=build_container),
+        ),
+        mock.patch.object(dagger_pipeline, "build_iso", build_iso),
+        mock.patch.object(
+            dagger_pipeline,
+            "export_tarball_in_chunks",
+            mock.AsyncMock(side_effect=RuntimeError("export failed")),
+        ),
+    ):
+        with pytest.raises(RuntimeError, match="export failed"):
+            asyncio.run(dagger_pipeline.main())
+
+    out_dir = tmp_path / "build-system" / "arch" / "output"
+    assert not (out_dir / performance.METRICS_FILENAMES["x86_64"]).exists()
+    output = capsys.readouterr().out
+    assert "Output:" not in output
+    assert "Build metrics:" not in output
+    build_iso.assert_not_awaited()
+
+
+def test_arm64_failed_export_does_not_write_success_metrics(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    connection = _connected_client(object())
+    tarball = mock.Mock()
+    tarball.export = mock.AsyncMock(side_effect=RuntimeError("export failed"))
+    build_container = mock.Mock()
+    build_container.file.return_value = tarball
+    build_iso = mock.AsyncMock()
+
+    with (
+        mock.patch.dict(os.environ, {}, clear=True),
+        mock.patch.object(sys, "argv", ["dagger_pipeline_arm64.py"]),
+        mock.patch.object(dagger_pipeline_arm64.dagger, "Connection", return_value=connection),
+        mock.patch.object(
+            dagger_pipeline_arm64,
+            "build_arch_cosmic_arm64",
+            mock.AsyncMock(return_value=build_container),
+        ),
+        mock.patch.object(dagger_pipeline_arm64, "build_iso", build_iso),
+    ):
+        with pytest.raises(RuntimeError, match="export failed"):
+            asyncio.run(dagger_pipeline_arm64.main())
+
+    out_dir = tmp_path / "build-system" / "arch" / "output"
+    assert not (out_dir / performance.METRICS_FILENAMES["arm64"]).exists()
+    output = capsys.readouterr().out
+    assert "Output:" not in output
+    assert "Build metrics:" not in output
+    build_iso.assert_not_awaited()
 
 
 def test_rootfs_tarball_uses_extreme_xz():
@@ -580,3 +783,16 @@ def test_export_jobs_validation(tmp_path, export_jobs):
             tmp_path / "artifact.img",
             export_jobs=export_jobs,
         ))
+
+
+def test_all_pipelines_instrument_metrics():
+    expected = {
+        "dagger_pipeline.py": "x86_64",
+        "dagger_pipeline_arm64.py": "arm64",
+        "dagger_pipeline_wsl.py": "wsl",
+    }
+    for filename, key in expected.items():
+        source = (ROOT / "build-system" / filename).read_text()
+        assert "BuildMetrics" in source
+        assert f'METRICS_FILENAMES["{key}"]' in source
+        assert "metrics.write()" in source

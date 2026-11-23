@@ -234,33 +234,48 @@ async def main() -> None:
 
     config = dagger.Config(log_output=sys.stdout)
     async with dagger.Connection(config) as client:
-        print("Building RegicideOSArch ARM64 COSMIC rootfs...")
-        build_container = await build_arch_cosmic_arm64(
-            client,
-            defer_flatpaks=args.defer_flatpaks,
-            profile=profile,
-        )
-        tarball = build_container.file("/var/tmp/regicide-arch.tar.xz")
-
         out_dir = Path("build-system/arch/output")
+        metrics = performance.BuildMetrics(
+            profile,
+            out_dir / performance.METRICS_FILENAMES["arm64"],
+        )
 
-        print("Exporting stage4 tarball...")
-        await tarball.export(str(out_dir / "regicide-arch-arm64.tar.xz"))
-        print("Output: build-system/arch/output/regicide-arch-arm64.tar.xz")
-        tarball_path = out_dir / "regicide-arch-arm64.tar.xz"
+        with metrics.stage("rootfs"):
+            print("Building RegicideOSArch ARM64 COSMIC rootfs...")
+            build_container = await build_arch_cosmic_arm64(
+                client,
+                defer_flatpaks=args.defer_flatpaks,
+                profile=profile,
+            )
+            tarball = build_container.file("/var/tmp/regicide-arch.tar.xz")
 
-        print("Creating SquashFS image...")
-        iso_image = await build_iso(client, tarball, profile=profile)
-        squashfs_path = out_dir / "regicide-arch-arm64.img"
-        await iso_image.export(str(squashfs_path))
-        print(f"Output: {squashfs_path}")
+            print("Exporting stage4 tarball...")
+            await tarball.export(str(out_dir / "regicide-arch-arm64.tar.xz"))
+            print("Output: build-system/arch/output/regicide-arch-arm64.tar.xz")
+            tarball_path = out_dir / "regicide-arch-arm64.tar.xz"
+
+        with metrics.stage("squashfs"):
+            print("Creating SquashFS image...")
+            iso_image = await build_iso(client, tarball, profile=profile)
+            squashfs_path = out_dir / "regicide-arch-arm64.img"
+            await iso_image.export(str(squashfs_path))
+            print(f"Output: {squashfs_path}")
 
         if args.qcow2:
-            await build_qcow2_locally(
-                tarball_path=tarball_path,
-                output_path=Path(args.qcow2_output).resolve(),
-                disk_size=args.qcow2_size,
-            )
+            qcow2_output = Path(args.qcow2_output).resolve()
+            with metrics.stage("qcow2"):
+                await build_qcow2_locally(
+                    tarball_path=tarball_path,
+                    output_path=qcow2_output,
+                    disk_size=args.qcow2_size,
+                )
+
+        metrics.record_artifact("rootfs_tarball", tarball_path)
+        metrics.record_artifact("squashfs", squashfs_path)
+        if args.qcow2:
+            metrics.record_artifact("qcow2", qcow2_output)
+        metrics.write()
+        print(f"Build metrics: {out_dir / performance.METRICS_FILENAMES['arm64']}")
 
 
 if __name__ == "__main__":

@@ -713,102 +713,119 @@ async def main() -> None:
 
     project_root = Path(__file__).resolve().parent.parent
     out_dir = project_root / "build-system" / "arch" / "output"
+    metrics = performance.BuildMetrics(
+        profile,
+        out_dir / performance.METRICS_FILENAMES["x86_64"],
+    )
     squashfs_path = out_dir / "regicide-arch.img"
 
     _check_container_runtime()
 
     config = dagger.Config(log_output=sys.stdout)
     async with dagger.Connection(config) as client:
-        if tarball_path is None:
-            print("Building RegicideOSArch COSMIC rootfs...")
-            build_container = await build_arch_cosmic(
-                client,
-                enable_nvidia=not args.no_nvidia,
-                defer_flatpaks=args.defer_flatpaks,
-                profile=profile,
-            )
-            tarball = build_container.file("/var/tmp/regicide-arch.tar.xz")
-        else:
-            print(f"Using existing stage4 tarball: {tarball_path}")
-            tarball = client.host().file(str(tarball_path))
-
-        if tarball_path is None:
-            print("Exporting stage4 tarball (chunked)...")
-            tarball_path = await export_tarball_in_chunks(
-                build_container,
-                "/var/tmp/regicide-arch.tar.xz",
-                out_dir / "regicide-arch.tar.xz",
-                export_jobs=profile.export_jobs,
-            )
-            print(f"Output: {tarball_path}")
-
-        if squashfs_input is not None:
-            print(f"Using existing SquashFS image: {squashfs_input}")
-            if squashfs_input.resolve() != squashfs_path.resolve():
-                subprocess.run(
-                    ["cp", "-f", str(squashfs_input), str(squashfs_path)],
-                    check=True,
+        with metrics.stage("rootfs"):
+            if tarball_path is None:
+                print("Building RegicideOSArch COSMIC rootfs...")
+                build_container = await build_arch_cosmic(
+                    client,
+                    enable_nvidia=not args.no_nvidia,
+                    defer_flatpaks=args.defer_flatpaks,
+                    profile=profile,
                 )
+                tarball = build_container.file("/var/tmp/regicide-arch.tar.xz")
             else:
-                print("SquashFS input path matches output path; reusing in place.")
-        else:
-            print("Creating SquashFS image...")
-            squashfs_container = await build_iso(
-                client,
-                tarball,
-                compression_level=args.squashfs_compression_level,
-                processors=args.squashfs_processors,
-                profile=profile,
-            )
-            await export_tarball_in_chunks(
-                squashfs_container,
-                "/tmp/regicide-arch.img",
-                squashfs_path,
-                export_jobs=profile.export_jobs,
-            )
-        print(f"Output: {squashfs_path}")
+                print(f"Using existing stage4 tarball: {tarball_path}")
+                tarball = client.host().file(str(tarball_path))
+
+            if tarball_path is None:
+                print("Exporting stage4 tarball (chunked)...")
+                tarball_path = await export_tarball_in_chunks(
+                    build_container,
+                    "/var/tmp/regicide-arch.tar.xz",
+                    out_dir / "regicide-arch.tar.xz",
+                    export_jobs=profile.export_jobs,
+                )
+                print(f"Output: {tarball_path}")
+
+        with metrics.stage("squashfs"):
+            if squashfs_input is not None:
+                print(f"Using existing SquashFS image: {squashfs_input}")
+                if squashfs_input.resolve() != squashfs_path.resolve():
+                    subprocess.run(
+                        ["cp", "-f", str(squashfs_input), str(squashfs_path)],
+                        check=True,
+                    )
+                else:
+                    print("SquashFS input path matches output path; reusing in place.")
+            else:
+                print("Creating SquashFS image...")
+                squashfs_container = await build_iso(
+                    client,
+                    tarball,
+                    compression_level=args.squashfs_compression_level,
+                    processors=args.squashfs_processors,
+                    profile=profile,
+                )
+                await export_tarball_in_chunks(
+                    squashfs_container,
+                    "/tmp/regicide-arch.img",
+                    squashfs_path,
+                    export_jobs=profile.export_jobs,
+                )
+            print(f"Output: {squashfs_path}")
 
         if args.iso:
-            print("Building bootable live ISO (--iso)...")
-            squashfs_for_iso = client.host().file(str(squashfs_path))
-            live_iso = await build_live_iso(client, tarball, squashfs_for_iso)
-            await live_iso.export(str(out_dir / "regicide-arch.iso"))
-            print(f"Output: {out_dir / 'regicide-arch.iso'}")
+            with metrics.stage("iso"):
+                print("Building bootable live ISO (--iso)...")
+                squashfs_for_iso = client.host().file(str(squashfs_path))
+                live_iso = await build_live_iso(client, tarball, squashfs_for_iso)
+                await live_iso.export(str(out_dir / "regicide-arch.iso"))
+                print(f"Output: {out_dir / 'regicide-arch.iso'}")
 
     # Exit the Dagger session before the long host-side builder step. The
     # encrypted image builder boots its own KVM appliance, which needs a lot of
     # memory; stopping the Dagger engine frees resources for that VM.
     if args.qcow2 or args.encrypt:
-        print("Shutting down Dagger engine to free memory for the host image builder...")
-        _stop_dagger_engine()
-        qcow2_output = Path(args.qcow2_output).resolve()
-        if args.encrypt and not args.qcow2_output.endswith("-enc.qcow2"):
-            # Use a distinct encrypted output path so VM tests and artifacts
-            # do not collide with unencrypted builds.
-            qcow2_output = qcow2_output.with_suffix("")
-            qcow2_output = Path(str(qcow2_output) + "-enc.qcow2")
-        await build_qcow2_locally(
-            tarball_path=tarball_path,
-            output_path=qcow2_output,
-            disk_size=args.qcow2_size,
-            encrypt=args.encrypt,
-            passphrase_file=args.luks_passphrase_file,
-            memorable=args.memorable_passphrase,
-            otp_style=args.otp_style_passphrase,
-            squashfs_path=squashfs_path,
-            client=None,
-        )
-        if args.run_vm_test:
-            print("Running stage7 artifact verification...")
-            subprocess.run(
-                ["./build-system/arch/stage7-verify.sh"],
-                check=True,
+        with metrics.stage("qcow2"):
+            print("Shutting down Dagger engine to free memory for the host image builder...")
+            _stop_dagger_engine()
+            qcow2_output = Path(args.qcow2_output).resolve()
+            if args.encrypt and not args.qcow2_output.endswith("-enc.qcow2"):
+                # Use a distinct encrypted output path so VM tests and artifacts
+                # do not collide with unencrypted builds.
+                qcow2_output = qcow2_output.with_suffix("")
+                qcow2_output = Path(str(qcow2_output) + "-enc.qcow2")
+            await build_qcow2_locally(
+                tarball_path=tarball_path,
+                output_path=qcow2_output,
+                disk_size=args.qcow2_size,
+                encrypt=args.encrypt,
+                passphrase_file=args.luks_passphrase_file,
+                memorable=args.memorable_passphrase,
+                otp_style=args.otp_style_passphrase,
+                squashfs_path=squashfs_path,
+                client=None,
             )
-            print("Running stage8 post-install VM test...")
-            subprocess.run(
-                ["./build-system/arch/stage8-vm-test.sh", str(qcow2_output)],
-                check=True,
-            )
+            if args.run_vm_test:
+                print("Running stage7 artifact verification...")
+                subprocess.run(
+                    ["./build-system/arch/stage7-verify.sh"],
+                    check=True,
+                )
+                print("Running stage8 post-install VM test...")
+                subprocess.run(
+                    ["./build-system/arch/stage8-vm-test.sh", str(qcow2_output)],
+                    check=True,
+                )
+
+    metrics.record_artifact("rootfs_tarball", tarball_path)
+    metrics.record_artifact("squashfs", squashfs_path)
+    if args.iso:
+        metrics.record_artifact("live_iso", out_dir / "regicide-arch.iso")
+    if args.qcow2 or args.encrypt:
+        metrics.record_artifact("qcow2", qcow2_output)
+    metrics.write()
+    print(f"Build metrics: {out_dir / performance.METRICS_FILENAMES['x86_64']}")
 
 
 if __name__ == "__main__":
