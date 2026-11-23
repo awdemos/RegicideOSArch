@@ -150,7 +150,7 @@ def _validate_archive_member(
         if str(parent) in archive_symlinks or (destination / parent).is_symlink():
             raise tarfile.OutsideDestinationError(member, str(destination / parent))
 
-    target = (destination / member_path).resolve()
+    target = (destination / member_path.parent).resolve() / member_path.name
     try:
         relative_target = target.relative_to(destination)
     except ValueError as e:
@@ -159,8 +159,12 @@ def _validate_archive_member(
         raise tarfile.OutsideDestinationError(member, str(target))
 
     if member.islnk() or member.issym():
+        link_path = PurePosixPath(member.linkname)
         base = destination / member_path.parent if member.issym() else destination
-        target = (base / member.linkname).resolve()
+        if link_path.is_absolute():
+            base = destination
+            link_path = link_path.relative_to(link_path.anchor)
+        target = (base / link_path).resolve()
         try:
             relative_target = target.relative_to(destination)
         except ValueError as e:
@@ -257,6 +261,12 @@ def install_tarball(image: Path, roots_mount: str, reseed: bool = True) -> None:
                         _validate_archive_member(
                             member, roots_path, archive_symlinks, container_names
                         )
+                        if member.islnk():
+                            link_path = PurePosixPath(member.linkname)
+                            if link_path.is_absolute():
+                                member.linkname = str(
+                                    link_path.relative_to(link_path.anchor)
+                                )
 
                     def containment_filter(member: tarfile.TarInfo, dest_path: str):
                         destination = Path(dest_path).resolve()
