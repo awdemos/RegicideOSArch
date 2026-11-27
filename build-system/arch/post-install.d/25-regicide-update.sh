@@ -15,10 +15,34 @@ install -d /usr/lib/regicide-update
 install -d /tmp/regicide_update_src
 cp -r "${REPO_ROOT}/src" /tmp/regicide_update_src/
 cp "${REPO_ROOT}/pyproject.toml" /tmp/regicide_update_src/
-(
+
+# pip in the pinned Arch ARM base image is broken (pip._internal.operations.install.wheel
+# missing), so fall back to a plain copy + generated console scripts.
+if ! (
     cd /tmp/regicide_update_src
     python3 -m pip install . --target /usr/lib/regicide-update --no-deps --quiet
-)
+); then
+    echo "pip install failed; using manual install for regicide-update"
+    rm -rf /usr/lib/regicide-update
+    install -d /usr/lib/regicide-update /usr/lib/regicide-update/bin
+    cp -r /tmp/regicide_update_src/src/regicide_update /usr/lib/regicide-update/
+    install -m644 /tmp/regicide_update_src/pyproject.toml /usr/lib/regicide-update/
+    for spec in "regicide-update:regicide_update.cli_update" \
+                "regicide-rollback:regicide_update.cli_rollback" \
+                "regicide-image:regicide_update.cli_image" \
+                "regicide-boot-revert:regicide_update.boot_revert"; do
+        cmd="${spec%%:*}"; module="${spec#*:}"
+        cat > "/usr/lib/regicide-update/bin/${cmd}" <<EOF
+#!/usr/bin/env python3
+import sys
+sys.path.insert(0, "/usr/lib/regicide-update")
+from ${module} import main
+if __name__ == "__main__":
+    main()
+EOF
+        chmod 0755 "/usr/lib/regicide-update/bin/${cmd}"
+    done
+fi
 
 for cmd in regicide-update regicide-rollback regicide-image regicide-boot-revert; do
     if [[ ! -e "/usr/bin/${cmd}" ]]; then
