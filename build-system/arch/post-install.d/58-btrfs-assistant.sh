@@ -3,6 +3,15 @@
 # makepkg refuses to run as root, so build as an unprivileged user.
 set -euo pipefail
 
+# btrfs-assistant is an optional GUI helper built from the AUR. It needs
+# fakeroot + a full Qt build toolchain, which are not shipped in the image
+# (and absent in containerized builds). Skip cleanly when prerequisites
+# are missing so the rest of the image still builds.
+if ! command -v fakeroot >/dev/null 2>&1 || [[ ! -d /usr/lib/qt6 ]]; then
+    echo "== btrfs-assistant skipped (fakeroot/Qt build toolchain not available) =="
+    exit 0
+fi
+
 pacman -S --needed --noconfirm git
 
 BUILD_USER=btrfsbuild
