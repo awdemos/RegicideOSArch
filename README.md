@@ -48,7 +48,7 @@ The Dagger pipeline produces a compressed rootfs tarball, a SquashFS live image,
 
 REQUIREMENTS
 
-- 64-bit x86 processor
+- 64-bit x86_64 or aarch64 host (aarch64 builds use a separate pipeline — see "ARM64 build" below)
 - 12GB disk space minimum (20GB recommended)
 - UEFI firmware (or OVMF for VMs)
 - Internet connection
@@ -224,6 +224,64 @@ REGICIDE_BUILD_JOBS=8 REGICIDE_EXPORT_JOBS=2 \
 ```
 
 After a successful build, metrics are written under `build-system/arch/output/` as `regicide-build-metrics.json` for x86_64, `regicide-build-metrics-arm64.json` for ARM64, and `regicide-build-metrics-wsl.json` for WSL. The JSON schema contains `profile` (`default` or `extreme`), integer `build_jobs` and `export_jobs` worker counts, `stages_seconds` mapping stage names to durations in seconds, numeric `total_seconds`, and `artifacts_bytes` mapping artifact names to sizes in bytes. Metrics contain no secrets or host paths.
+
+ARM64 BUILD
+
+The ARM64 variant builds an Arch-based **aarch64** rootfs, SquashFS image, and unencrypted systemd-boot QCOW2 VM disk using `build-system/dagger_pipeline_arm64.py`. Tested on NVIDIA Spark.
+
+### Host prerequisites
+
+- aarch64 Linux host with `/dev/kvm`
+- Docker (or rootful Podman) for Dagger
+- QEMU + firmware, installed as system packages (recommended — nonstandard prefixes like linuxbrew are not on the sudo PATH):
+
+  ```bash
+  sudo apt install qemu-system-arm qemu-efi-aarch64 qemu-utils
+  ```
+
+- Host tools used by the QCOW2 builder (`build-system/arch/build-qemu-image-arm64.sh`):
+  `sgdisk`, `mkfs.vfat`, `mkfs.btrfs`, `losetup`, `partprobe`, `partx`, `kpartx`, `python3`
+- Dagger SDK installed into a Python venv (the default `python3` on some hosts is a pip-less environment — `dagger run` uses `python` from PATH):
+
+  ```bash
+  python3 -m venv .dagger-venv
+  .dagger-venv/bin/pip install 'dagger-io==<dagger version>'
+  export PATH="$PWD/.dagger-venv/bin:$PATH"
+  ```
+
+  Note: the PyPI package is `dagger-io` — `pip install dagger` installs an unrelated project.
+
+### Build
+
+```bash
+cd /path/to/RegicideOSArch
+DAGGER_PROGRESS=plain dagger run python build-system/dagger_pipeline_arm64.py --qcow2
+```
+
+Useful options: `--qcow2` (build the disk), `--no-defer-flatpaks` (install Flatpaks during build instead of on first boot), `--qcow2-size 30G`, `--plain`.
+
+Outputs:
+
+- `build-system/arch/output/regicide-arch-arm64.tar.xz` — compressed rootfs
+- `build-system/arch/output/regicide-arch-arm64.img` — live SquashFS payload (do NOT boot this directly with `-kernel`; it is not a bootable disk)
+- `build-system/arch/output/regicide-arch-arm64.qcow2` — bootable UEFI VM disk
+
+### Boot
+
+```bash
+sudo ./build-system/arch/output/run-qemu-aarch64.sh
+```
+
+The runner starts UEFI (AAVMF), virtio-blk, 4G / 4 CPUs, VNC on `:1`, SSH on `localhost:2222`, and a serial log under `output/logs/`. Log in as `regicide` / `regicide`. If the runner script does not exist yet (first build), re-run the pipeline with `--qcow2` — it produces both the disk and the runner.
+
+> **sudo + PATH caveat**: the QCOW2 builder needs root (loop mount + partitioning). If QEMU tools live in a nonstandard prefix (e.g. `/home/linuxbrew/.linuxbrew/bin`), `sudo` resets PATH and the build fails with `required command 'qemu-img' not found`. Either install via `apt` (recommended) or pass PATH through:
+>
+> ```bash
+> sudo env "PATH=$PATH" build-system/arch/build-qemu-image-arm64.sh \\
+>   build-system/arch/output/regicide-arch-arm64.tar.xz \\
+>   build-system/arch/output/regicide-arch-arm64.qcow2 \\
+>   20G
+> ```
 
 WSL BUILD
 

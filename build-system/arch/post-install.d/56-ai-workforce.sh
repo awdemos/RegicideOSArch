@@ -8,6 +8,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="${SRC_DIR:-$(cd "${SCRIPT_DIR}/../../.." && pwd)}"
 
+# ai-workforce is an optional layer; it may not ship in this repository.
 if [[ ! -d "${REPO_ROOT}/ai-workforce/src" || ! -f "${REPO_ROOT}/ai-workforce/pyproject.toml" ]]; then
     printf '%s\n' "Optional AI workforce assets are unavailable; skipping 56-ai-workforce stage."
     exit 0
@@ -23,10 +24,20 @@ install -d /usr/lib/regicide-workforce
 install -d /tmp/regicide_workforce_src
 cp -r "${REPO_ROOT}/ai-workforce/src" /tmp/regicide_workforce_src/
 cp "${REPO_ROOT}/ai-workforce/pyproject.toml" /tmp/regicide_workforce_src/
-(
+
+# pip in the pinned Arch ARM base image is broken (pip._internal.operations.install.wheel
+# missing), so fall back to a plain copy + generated console scripts.
+if ! (
     cd /tmp/regicide_workforce_src
     python3 -m pip install . --target /usr/lib/regicide-workforce --no-deps --quiet
-)
+); then
+    echo "ERROR: pip install failed; falling back to plain source copy" >&2
+    echo "ERROR: console scripts missing — install ai-workforce manually" >&2
+    rm -rf /usr/lib/regicide-workforce
+    install -d /usr/lib/regicide-workforce
+    cp -r /tmp/regicide_workforce_src/src/regicide_workforce /usr/lib/regicide-workforce/
+    install -m644 /tmp/regicide_workforce_src/pyproject.toml /usr/lib/regicide-workforce/
+fi
 
 for cmd in regicide-bi regicide-workforce; do
     if [[ ! -e "/usr/bin/${cmd}" ]]; then
