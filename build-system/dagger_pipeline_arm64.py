@@ -17,6 +17,85 @@ import dagger_common
 import performance
 
 
+def _processes_holding(path: Path) -> list[tuple[str, str]]:
+    """Return (pid, cmdline) pairs of processes holding `path` open (Linux /proc).
+
+    Catches qemu VMs and other long-running processes that keep the path
+    open (e.g. as a disk image). Runs best-effort; returns [] on non-Linux.
+    """
+    try:
+        st = path.stat()
+    except OSError:
+        return []
+    target = str(path)
+    holders: list[tuple[str, str]] = []
+    # Kernel-level locks: scan /proc/locks for this file's inode.
+    try:
+        ino = st.st_ino
+        for line in open("/proc/locks", "r"):
+            parts = line.split()
+            if len(parts) >= 6:
+                try:
+                    dev_ino = parts[5].split(":")[-1]
+                except IndexError:
+                    continue
+                if dev_ino == str(ino):
+                    holders.append((parts[4], "kernel lock in /proc/locks"))
+                    break
+    except OSError:
+        pass
+    # Open-fd scan.
+    try:
+        for pid in os.listdir("/proc"):
+            if not pid.isdigit():
+                continue
+            fd_dir = f"/proc/{pid}/fd"
+            try:
+                fds = os.listdir(fd_dir)
+            except OSError:
+                continue
+            for fd in fds:
+                try:
+                    link = os.readlink(f"{fd_dir}/{fd}")
+                except OSError:
+                    continue
+                if os.path.realpath(link) == target or link == target:
+                    try:
+                        cmd = open(f"/proc/{pid}/cmdline", "rb").read().replace(b"\0", b" ").decode(errors="replace")[:200]
+                    except OSError:
+                        cmd = "?"
+                    holders.append((pid, cmd))
+                    break
+    except OSError:
+        pass
+
+    seen = set()
+    out = []
+    for pid, cmd in holders:
+        if pid not in seen:
+            seen.add(pid)
+            out.append((pid, cmd))
+    return out
+
+
+def _assert_output_not_in_use(path: Path, what: str) -> None:
+    """Abort the build if `path` is currently held open by a process.
+
+    This exists so a freshly-built image can never be written over a running
+    VM's disk (or other in-use path). The guard errs on the side of refusing.
+    """
+    if not path.exists():
+        return
+    holders = _processes_holding(path)
+    if holders:
+        listing = "; ".join(f"pid {p}: {c}" for p, c in holders)
+        raise SystemExit(
+            f"ERROR: refusing to overwrite {what} at {path}\n"
+            f"       {what} is currently in use by: {listing}\n"
+            f"       Close or stop that process, or choose a different output path."
+        )
+
+
 def _cpu_count() -> int:
     """Return the number of host CPUs to expose to the build container."""
     return os.cpu_count() or 4
@@ -239,6 +318,15 @@ async def main() -> None:
             profile,
             out_dir / performance.METRICS_FILENAMES["arm64"],
         )
+
+        # Guard: refuse to overwrite any output that a process is holding
+        # open (e.g. a live qemu VM whose qcow2 lives at this path).
+        tarball_target = out_dir / "regicide-arch-arm64.tar.xz"
+        squashfs_target = out_dir / "regicide-arch-arm64.img"
+        _assert_output_not_in_use(tarball_target, "tarball output")
+        _assert_output_not_in_use(squashfs_target, "squashfs output")
+        if args.qcow2:
+            _assert_output_not_in_use(Path(args.qcow2_output).resolve(), "qcow2 output")
 
         with metrics.stage("rootfs"):
             print("Building RegicideOSArch ARM64 COSMIC rootfs...")
