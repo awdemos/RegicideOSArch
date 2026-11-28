@@ -6,7 +6,7 @@ Arch Linux spin of RegicideOS. COSMIC Desktop. AI-native experiments.
 
 Converge and conquer, on Arch.
 
-STATUS: Development. The Dagger pipeline builds an Arch-based rootfs, SquashFS live image, and bootable QCOW2 VM image. COSMIC reaches the greeter, the `regicide` user logs in, and Podman, Distrobox, Rio, and NVIDIA open drivers are pre-installed. The ARM64 build is tested on NVIDIA Spark. This is a side project. Gentoo-based [RegicideOS](https://github.com/awdemos/RegicideOS) is primary. See [STATUS.md](STATUS.md).
+STATUS: Development. The Dagger pipeline builds an Arch-based rootfs, SquashFS live image, and bootable QCOW2 VM image. COSMIC reaches the greeter and the `regicide` user logs in. Podman, Distrobox, and Rio are pre-installed; NVIDIA open drivers are pre-installed on the x86_64 image only (the ARM64 image ships CPU-only with virtio-gpu, `REGICIDE_ENABLE_NVIDIA=0`). The ARM64 build is tested on NVIDIA Spark hardware. This is a side project. Gentoo-based [RegicideOS](https://github.com/awdemos/RegicideOS) is primary. See [STATUS.md](STATUS.md).
 
 RELEASE: [RegicideOS v0.0.1](https://github.com/awdemos/RegicideOS/releases/tag/v0.0.1) includes a prebuilt `regicide-arch.iso` live ISO in split chunks with SHA256 checksums.
 
@@ -228,7 +228,7 @@ After a successful build, metrics are written under `build-system/arch/output/` 
 
 ARM64 BUILD
 
-The ARM64 variant builds an Arch-based **aarch64** rootfs, SquashFS image, and unencrypted systemd-boot QCOW2 VM disk using `build-system/dagger_pipeline_arm64.py`. Tested on NVIDIA Spark.
+The ARM64 variant builds an Arch-based **aarch64** rootfs, SquashFS image, and unencrypted systemd-boot QCOW2 VM disk using `build-system/dagger_pipeline_arm64.py`. Tested on NVIDIA Spark hardware. The ARM64 image ships without NVIDIA drivers (`REGICIDE_ENABLE_NVIDIA` defaults to `0` in the ARM64 pipeline); graphics run on virtio-gpu.
 
 ### Host prerequisites
 
