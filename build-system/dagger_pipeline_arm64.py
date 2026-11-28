@@ -111,6 +111,7 @@ def _load_package_list(name: str) -> list[str]:
 async def build_arch_cosmic_arm64(
     client: dagger.Client,
     defer_flatpaks: bool = True,
+    enable_nvidia: bool = False,
     profile: performance.PerformanceProfile | None = None,
 ) -> dagger.Container:
     """Build RegicideOSArch COSMIC rootfs in an Arch Linux ARM container."""
@@ -173,6 +174,7 @@ async def build_arch_cosmic_arm64(
         ])
     )
 
+    nvidia_flag = "1" if enable_nvidia else "0"
     flatpaks_flag = "1" if defer_flatpaks else "0"
 
     # Seed the ARM64 pacman cache, install the VM packages, and save the
@@ -195,7 +197,7 @@ async def build_arch_cosmic_arm64(
         .with_exec(
             [
                 "bash", "-c",
-                "REGICIDE_ENABLE_NVIDIA=1 "
+                f"REGICIDE_ENABLE_NVIDIA={nvidia_flag} "
                 f"REGICIDE_DEFER_FLATPAKS={flatpaks_flag} "
                 "SRC_DIR=/src bash /tmp/regicide-arch-build/post-install.sh",
             ]

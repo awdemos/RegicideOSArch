@@ -5,11 +5,12 @@
 //   /img/*      -> the ext4 image, read lazily with Range requests (mandatory)
 // Every response carries the cross-origin-isolation headers required for
 // SharedArrayBuffer (COOP same-origin + COEP require-corp).
-const http = require("http");
-const fs = require("fs");
-const path = require("path");
+import http from "http";
+import fs from "fs";
+import path from "path";
+import { fileURLToPath } from "url";
 
-const ROOT = __dirname;
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const DIST = "/tmp/unkernel-work/node_modules/unkernel/dist";
 const IMAGE = "/home/andrewh/code/RegicideOSArch/build-system/arch/output/regicide-arch-arm64.ext4";
 const PORT = 8091;
