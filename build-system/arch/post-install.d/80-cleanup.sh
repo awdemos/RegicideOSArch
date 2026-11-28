@@ -24,3 +24,7 @@ chown --from=1000:1000 root:root /roots -R || true
 chown --from=1000:1000 root:root /usr -R || true
 chown --from=1000:1000 root:root /var -R || true
 chown --from=1000:1000 root:root /home -R || true
+
+# The uid-1000 sweep above also catches the regicide user's own files;
+# hand the home directory back to its user.
+chown -R 1000:1000 /home/regicide || true

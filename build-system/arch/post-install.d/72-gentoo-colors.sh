@@ -26,6 +26,8 @@ alias ls='ls --color=auto'
 alias grep='grep --color=auto'
 alias diff='diff --color=auto'
 alias ip='ip --color=auto'
+alias neofetch='fastfetch'
+alias quickfetch='fastfetch'
 BASHRC
 
 # Ensure the default user's .bashrc (and any root shell) also sources the system scheme

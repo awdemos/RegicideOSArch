@@ -2,7 +2,24 @@
 
 Status as of 2026-11-28 (verified locally, not part of the Dagger certification).
 
-## Verified (2026-11-28)
+## Verified (2026-11-28, second image)
+
+- Rebuilt `regicide-arch-arm64.ext4` (post-install fixes below) boots under
+  unkernel to the login prompt; login as `regicide`/`regicide` lands in
+  `/home/regicide` (no `change directory failed: Permission denied`), the
+  Gentoo bash color scheme is active (colored prompt/ls/grep), `README.txt`
+  is present, and `fastfetch` runs with the RegicideOS crown logo. Verified
+  end-to-end in the browser demo (xterm buffer inspection).
+- Fixed root cause of the home-permission bug: `post-install.d/80-cleanup.sh`'s
+  `chown --from=1000:1000 root:root /home -R` sweep was reverting the regicide
+  user's own files to root; it now re-chowns `/home/regicide` to 1000:1000
+  after the sweep. `72-gentoo-colors.sh` also aliases `neofetch`/`quickfetch`
+  to `fastfetch`.
+- Known guest-side failure under the wasm kernel only: `nftables.service`
+  fails (the wasm kernel has no netfilter). Harmless for the demo; the unit
+  matters on real VMs, so it stays enabled in the image.
+
+## Verified (2026-11-28, first image)
 
 - `build-system/arch/output/regicide-arch-arm64.ext4` exists: 20 GiB nominal,
   `kwroot` label, ext4 (extents, 64bit, huge files) — built by
