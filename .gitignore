@@ -34,3 +34,4 @@ tmp-guestfish/
 .worktrees/
 session-*.md
 *.egg-info/
+*.ext4

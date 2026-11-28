@@ -20,6 +20,7 @@ build-system/
 ├── dagger_common.py                   # Shared Dagger helpers
 ├── dagger_pipeline.py                 # VM pipeline (tarball + SquashFS + optional QCOW2)
 ├── dagger_pipeline_wsl.py             # WSL pipeline (gzip rootfs tarball)
+├── dagger_pipeline_ext4.py            # Ext4 pipeline (kwroot-labelled ext4 for unkernel)
 └── README.md                          # This file
 ```
 
@@ -96,6 +97,35 @@ dagger run python build-system/dagger_pipeline_wsl.py --plain
 
 This produces `build-system/arch/output/regicide-arch-wsl.tar.gz`, a gzip-compressed rootfs suitable for `wsl --import --version 2`.
 
+### Build an Ext4 Image (unkernel)
+
+```bash
+DAGGER_PROGRESS=plain dagger run python build-system/dagger_pipeline_ext4.py --plain --extreme
+```
+
+(Use `--extreme`: without it the tar stage is single-threaded xz (level 6) and can exceed a 10-minute window on this host; `--extreme` switches to parallel xz level-1.)
+
+This builds the same ARM64 rootfs as the SquashFS/QCOW2 pipeline, then creates a
+`kwroot`-labelled ext4 image from it (nominal size `--ext4-size`, default
+`20G`) intended to boot under unkernel (`unkernel --distro`, ext2/ext3/ext4/erofs
+only). Outputs: `build-system/arch/output/regicide-arch-arm64.ext4` and
+`regicide-build-metrics-arm64-ext4.json`. By default the image is built read-only
+inside the unkernel container; it must not be overwritten while a process (e.g. a
+live VM or an unkernel session using it) has it open — the pipeline refuses.
+
+Useful options: `--ext4-size 16G`, `--ext4-output <path>`, `--no-defer-flatpaks`,
+`--extreme`, `--plain`.
+
+After building, verify with `bash build-system/tests/ext4-smoke-test.sh` (static
+checks: image exists, ext4 format, kwroot label, metrics file) and
+`bash build-system/tests/ext4-smoke-test.sh --boot` for a full unkernel boot check
+(needs Node 26 + the unkernel CLI; takes ~2–3 minutes).
+
+For a bootable image, also note the wasm kernel's limitations: the ext4 image
+boots as the rootfs but the guest runs an aarch64 userland under the WASM kernel
+(see [docs/unkernel.md](../docs/unkernel.md)). The image is not itself a bootable
+UEFI disk.
+
 ## Extreme build performance
 
 Use `--extreme` to prioritize build speed over artifact size:
@@ -104,6 +134,7 @@ Use `--extreme` to prioritize build speed over artifact size:
 DAGGER_PROGRESS=plain dagger run python build-system/dagger_pipeline.py --plain --extreme
 DAGGER_PROGRESS=plain dagger run python build-system/dagger_pipeline_arm64.py --plain --extreme
 DAGGER_PROGRESS=plain dagger run python build-system/dagger_pipeline_wsl.py --plain --extreme
+DAGGER_PROGRESS=plain dagger run python build-system/dagger_pipeline_ext4.py --plain --extreme
 ```
 
 Extreme mode uses level 1 compression. Parallel xz and SquashFS compression use all available CPU cores by default; WSL gzip remains single-threaded. The x86_64 pipeline also exports up to four artifact chunks concurrently. Artifacts are larger, and CPU, memory, disk, and network usage increase. Default build behavior is unchanged.
@@ -115,7 +146,7 @@ REGICIDE_BUILD_JOBS=8 REGICIDE_EXPORT_JOBS=2 \
   DAGGER_PROGRESS=plain dagger run python build-system/dagger_pipeline.py --plain --extreme
 ```
 
-After a successful build, metrics are written under `build-system/arch/output/` as `regicide-build-metrics.json` for x86_64, `regicide-build-metrics-arm64.json` for ARM64, and `regicide-build-metrics-wsl.json` for WSL. The JSON schema contains `profile` (`default` or `extreme`), integer `build_jobs` and `export_jobs` worker counts, `stages_seconds` mapping stage names to durations in seconds, numeric `total_seconds`, and `artifacts_bytes` mapping artifact names to sizes in bytes. Metrics contain no secrets or host paths.
+After a successful build, metrics are written under `build-system/arch/output/` as `regicide-build-metrics.json` for x86_64, `regicide-build-metrics-arm64.json` for ARM64, `regicide-build-metrics-arm64-ext4.json` for the ARM64 ext4 pipeline, and `regicide-build-metrics-wsl.json` for WSL. The JSON schema contains `profile` (`default` or `extreme`), integer `build_jobs` and `export_jobs` worker counts, `stages_seconds` mapping stage names to durations in seconds, numeric `total_seconds`, and `artifacts_bytes` mapping artifact names to sizes in bytes. Metrics contain no secrets or host paths.
 
 ### Current verification blocker
 
