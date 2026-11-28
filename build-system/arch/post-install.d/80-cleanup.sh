@@ -28,3 +28,10 @@ chown --from=1000:1000 root:root /home -R || true
 # The uid-1000 sweep above also catches the regicide user's own files;
 # hand the home directory back to its user.
 chown -R 1000:1000 /home/regicide || true
+
+# Image diet (review R183): the board DTB tree (~132M) is dead weight on
+# a UEFI systemd-boot guest (firmware provides ACPI; no dtb= in cmdline),
+# and the compressed Image copy is redundant with the ESP-stored Image.
+# The rootfs is btrfs and near-full, so reclaim what boot never uses.
+rm -rf /boot/dtbs || true
+rm -f /boot/Image.gz || true
