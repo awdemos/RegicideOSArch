@@ -141,7 +141,7 @@ python -m websockify --web /usr/share/novnc 6081 localhost:5901
 
 Then open `http://localhost:6081/vnc.html?host=localhost&port=6081&autoconnect=true`.
 
-SAFETY: Default credentials are `regicide` / `regicide`. Root uses the same password. Change it on first boot.
+SAFETY: Default credentials are `regicide` / `regicide`; change them on first boot. Root login is locked (no password) and sudo is not installed — the regicide user is the only login path.
 
 BOOT THE LIVE ISO WITH VNC
 
@@ -286,6 +286,12 @@ sudo ./build-system/arch/output/run-qemu-aarch64.sh
 ```
 
 The runner starts UEFI (AAVMF), virtio-blk, 4G / 4 CPUs, VNC on `:1`, SSH on `localhost:2222`, and a serial log under `output/logs/`. Log in as `regicide` / `regicide`. If the runner script does not exist yet (first build), re-run the pipeline with `--qcow2` — it produces both the disk and the runner.
+
+```bash
+ssh -p 2222 -o StrictHostKeyChecking=accept-new regicide@localhost
+```
+
+> **Do not run the script while a VM already holds the image.** The qcow2 is write-locked by whichever qemu instance has it, and a second runner would also collide on host port 2222. Long-running setups typically wrap the runner in a systemd user unit instead (e.g. a `qemu-regicide.service` with `Restart=on-failure` wrapping the same command line); use that unit's restart/stop commands rather than launching a second copy.
 
 > **sudo + PATH caveat**: the QCOW2 builder needs root (loop mount + partitioning). If QEMU tools live in a nonstandard prefix (e.g. `/home/linuxbrew/.linuxbrew/bin`), `sudo` resets PATH and the build fails with `required command 'qemu-img' not found`. Either install via `apt` (recommended) or pass PATH through:
 >
