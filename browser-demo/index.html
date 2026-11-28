@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>RegicideOSArch — unkernel</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; height: 100%; background: #0b0e14; color: #c9d1d9; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  #wrap { display: flex; flex-direction: column; height: 100%; }
+  header { padding: 14px 18px; border-bottom: 1px solid #1f2630; background: #11151d; }
+  header h1 { font-size: 15px; margin: 0 0 6px 0; letter-spacing: .02em; color: #e6edf3; font-weight: 600; }
+  header .sub { font-size: 11px; color: #8b949e; }
+  header .sub code { color: #79c0ff; }
+  #screen { flex: 1; overflow-y: auto; padding: 12px 18px; font-size: 13px; line-height: 1.45; white-space: pre-wrap; word-break: break-all; }
+  #screen.booting { color: #8b949e; }
+  #status { padding: 8px 18px; font-size: 11px; border-bottom: 1px solid #1f2630; background: #11151d; color: #8b949e; }
+  #status .live { color: #3fd08a; }
+  #status .err { color: #f47067; }
+  #bar { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid #1f2630; background: #0e131b; }
+  #bar input { flex: 1; background: #11151d; border: 1px solid #2b3544; color: #e6edf3; padding: 9px 11px; border-radius: 6px; font: inherit; }
+  #bar input:focus { outline: none; border-color: #3b82f6; }
+  #bar button { background: #1f6feb; border: 0; color: #fff; padding: 9px 14px; border-radius: 6px; font: inherit; cursor: pointer; }
+  #bar button:hover { background: #2563eb; }
+  #bar button:disabled { background: #2b3544; cursor: default; }
+  #bar .stop { background: #b91c1c; }
+  #bar .stop:hover { background: #dc2626; }
+  .logline { color: #6f7681; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <header>
+    <h1>RegicideOSArch — Arch Linux aarch64 in a browser</h1>
+    <div class="sub">unkernel <code>@0.2.0-261127-3b71fa5</code> · wasm kernel · ext4 rootfs served lazily via Range requests</div>
+  </header>
+  <div id="status">idle — press Boot</div>
+  <div id="screen"></div>
+  <div id="bar">
+    <button id="bootBtn">Boot</button>
+    <button id="stopBtn" class="stop" disabled>Stop</button>
+    <input id="cmdline" type="text" placeholder="Type a command (Enter to send) — the guest answers at the Linux login prompt" disabled>
+  </div>
+</div>
+<script type="module">
+import { createKernel } from "/dist/web.mjs";
+
+const screen = document.getElementById("screen");
+const status = document.getElementById("status");
+const bootBtn = document.getElementById("bootBtn");
+const stopBtn = document.getElementById("stopBtn");
+const input = document.getElementById("cmdline");
+const decoder = new TextDecoder();
+
+let kernel = null;
+let idx = 0;
+const MAX_BYTES = 256 * 1024;
+
+function append(bytes) {
+  if (!bytes) return;
+  const text = decoder.decode(bytes, { stream: true });
+  screen.classList.remove("booting");
+  screen.textContent += text;
+  if (screen.textContent.length > MAX_BYTES) {
+    screen.textContent = screen.textContent.slice(-MAX_BYTES);
+  }
+  screen.scrollTop = screen.scrollHeight;
+}
+function setStatus(html, cls) {
+  status.className = cls || "";
+  status.innerHTML = html;
+}
+async function boot() {
+  bootBtn.disabled = true;
+  input.disabled = true;
+  stopBtn.disabled = true;
+  screen.textContent = "";
+  screen.classList.add("booting");
+  const t0 = performance.now();
+  setStatus("booting… (downloading/compiling the kernel — first boot takes ~1–2 min)");
+  try {
+    const vm = await createKernel({
+      distro: "/img/regicide-arch-arm64.ext4",
+      worker: true,
+      onOutput: (bytes) => append(bytes),
+      log: (msg) => {
+        // host diagnostics, kept quiet unless something is wrong
+        if (/error|fail|warn/i.test(msg)) append(new TextEncoder().encode(`\n[host] ${msg}\n`));
+      },
+      onProgress: (p) => {
+        setStatus(`booting… ${p}`);
+      },
+    });
+    kernel = vm;
+    const dt = ((performance.now() - t0) / 1000).toFixed(1);
+    setStatus(`<span class="live">● RUNNING</span> — kernel started in ${dt}s · press Enter to use the guest`);
+    input.disabled = false;
+    stopBtn.disabled = false;
+    stopBtn.focus();
+    input.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        const text = input.value;
+        input.value = "";
+        if (text) kernel.write(text + "\n");
+      }
+    });
+    vm.exited.then((r) => {
+      setStatus(`<span class="err">● EXITED</span> — kind=${r.kind} code=${r.code}`);
+      input.disabled = true;
+      stopBtn.disabled = true;
+    });
+  } catch (e) {
+    setStatus(`<span class="err">● FAILED</span> — ${e?.name || "Error"}: ${e?.message || e}`);
+    bootBtn.disabled = false;
+    input.disabled = true;
+    stopBtn.disabled = true;
+  }
+}
+bootBtn.addEventListener("click", boot);
+stopBtn.addEventListener("click", async () => {
+  if (!kernel) return;
+  stopBtn.disabled = true;
+  stopBtn.textContent = "Stopping…";
+  try { await kernel.stop?.({ code: 1, reason: "user stop" }); } catch {}
+  setStatus("stopped by user");
+  input.disabled = true;
+  bootBtn.disabled = false;
+  bootBtn.textContent = "Reboot";
+});
+</script>
+</body>
+</html>
