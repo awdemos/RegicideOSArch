@@ -15,6 +15,7 @@ All notable changes to RegicideOSArch are documented in this file.
 - `--no-defer-flatpaks` build flag to install all Flatpak apps during the image build instead of on first boot.
 - `REGICIDE_DISK_SIZE`, `REGICIDE_EFI_SIZE`, `REGICIDE_ROOTS_SIZE`, and `REGICIDE_OVERLAY_SIZE` environment variables to customize QCOW2 partition layouts.
 - First-boot systemd service `regicide-deferred-flatpaks.service` installs heavy Flatpak apps after the VM boots.
+- Dedicated ARM64 ext4 pipeline `build-system/dagger_pipeline_ext4.py` producing a `kwroot`-labelled ext4 image (`regicide-arch-arm64.ext4`, nominal 20 GiB) for unkernel, plus its metrics file, `--ext4-size` / `--ext4-output` options, and a smoke test (`build-system/tests/ext4-smoke-test.sh [--boot]`).
 
 ### Changed
 
