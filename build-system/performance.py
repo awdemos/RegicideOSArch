@@ -11,6 +11,7 @@ from pathlib import Path
 METRICS_FILENAMES = {
     "x86_64": "regicide-build-metrics.json",
     "arm64": "regicide-build-metrics-arm64.json",
+    "arm64-ext4": "regicide-build-metrics-arm64-ext4.json",
     "wsl": "regicide-build-metrics-wsl.json",
 }
 
