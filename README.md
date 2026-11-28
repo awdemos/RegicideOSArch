@@ -133,7 +133,7 @@ qemu-system-x86_64 \
     -daemonize
 ```
 
-Connect via noVNC:
+Connect via noVNC (requires the `novnc` web assets and `websockify` — e.g. `pip install websockify` plus your distro's `novnc` package, since `/usr/share/novnc` is not shipped by this repo):
 
 ```bash
 python -m websockify --web /usr/share/novnc 6081 localhost:5901
