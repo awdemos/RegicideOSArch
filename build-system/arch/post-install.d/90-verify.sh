@@ -91,6 +91,21 @@ if pacman -Q cryptsetup >/dev/null 2>&1; then
     fi
 fi
 
+# 10. regicide-update suite importable by the default (unprivileged) user.
+if command -v runuser >/dev/null 2>&1 && id regicide &>/dev/null; then
+    if ! runuser -u regicide -- python3 -c "import sys; sys.path.insert(0, '/usr/lib/regicide-update'); import regicide_update" >/dev/null 2>&1; then
+        error "regicide_update package is not importable by the regicide user (permission problem?)"
+    fi
+fi
+
+# 11. Container tooling actually runs, not just installs (review R157:
+# podman linked libsubid.so.6 while the image shipped .so.5).
+if command -v podman >/dev/null 2>&1; then
+    if ! podman --version >/dev/null 2>&1; then
+        error "podman is installed but fails to run (library version mismatch?)"
+    fi
+fi
+
 if [[ ${ERRORS} -gt 0 ]]; then
     echo "VERIFY FAILED: ${ERRORS} error(s)" >&2
     exit 1

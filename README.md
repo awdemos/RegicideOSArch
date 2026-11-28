@@ -443,7 +443,7 @@ BOOT THE GENERATED QCOW2
 - [x] NVIDIA open-source driver installation
 - [x] podman + distrobox container tooling
 - [x] Rio terminal Flatpak with Wayland launch fix
-- [x] SSH and sudo enabled for default user
+- [x] SSH enabled for default user (sudo intentionally absent — root is locked)
 - [ ] Bootable ISO / bare-metal installer
 - [ ] Rust replacements of core utilities
 - [ ] AI-native system agents

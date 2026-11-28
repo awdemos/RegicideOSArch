@@ -44,6 +44,12 @@ EOF
     done
 fi
 
+# The console scripts run as the unprivileged default user — the tree
+# must be world-readable/executable (review R157: a root-only
+# regicide_update package dir broke every CLI with ModuleNotFoundError
+# for the regicide user).
+chmod -R a+rX /usr/lib/regicide-update
+
 for cmd in regicide-update regicide-rollback regicide-image regicide-boot-revert; do
     if [[ ! -e "/usr/bin/${cmd}" ]]; then
         ln -sf "/usr/lib/regicide-update/bin/${cmd}" "/usr/bin/${cmd}"
