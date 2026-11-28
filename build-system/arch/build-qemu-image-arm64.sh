@@ -602,7 +602,7 @@ qemu-system-aarch64 \\
     -m 4G \\
     -smp 4 \\
     -drive file="${OUTPUT}",format=qcow2,if=virtio \\
-    -netdev user,id=net0,hostfwd=tcp::2222-:22 \\
+    -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22 \\
     -device virtio-net-pci,netdev=net0 \\
     -device virtio-gpu-pci \\
     -device virtio-keyboard-pci \\
@@ -611,7 +611,7 @@ qemu-system-aarch64 \\
     -monitor unix:\${LOG_DIR}/regicide-monitor-arm64.sock,server,nowait \\
     -drive if=pflash,format=raw,readonly=on,file=\${OVMF_CODE} \\
     -drive if=pflash,format=raw,file=\${TMP_VARS} \\
-    -display vnc=:1 \\
+    -display vnc=127.0.0.1:1 \\
     \$@
 QEMUEOF
 

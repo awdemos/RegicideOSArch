@@ -800,7 +800,7 @@ qemu-system-x86_64 \\
     -smp 2 \\
     -cpu host \\
     -drive file="${OUTPUT}",format=qcow2,if=virtio \\
-    -netdev user,id=net0,hostfwd=tcp::2222-:22 \\
+    -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22 \\
     -device virtio-net-pci,netdev=net0 \\
     -machine type=q35,accel=kvm \\
     -serial file:\${LOG_DIR}/regicide-serial.log \\

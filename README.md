@@ -22,7 +22,7 @@ RELEASE: [RegicideOS v0.0.1](https://github.com/awdemos/RegicideOS/releases/tag/
 
 RegicideOSArch is an Arch Linux variant of [RegicideOS](https://github.com/awdemos/RegicideOS). It keeps the immutable Btrfs root, COSMIC desktop, container-first tooling, and AI-native goals. It uses Arch and `pacman` in place of Gentoo and Portage.
 
-Arch provides official COSMIC packages in `extra` and a clean binary install path. That makes nested-container builds smaller and faster. The current image ships 536 packages with no compiler toolchain. The Gentoo variant ships 905 with a full toolchain. WSL and ARM64 builds follow the same path.
+Arch provides official COSMIC packages in `extra` and a clean binary install path. That makes nested-container builds smaller and faster. The current x86_64 image ships ~540 packages. The Gentoo variant ships 905 with a full toolchain. WSL and ARM64 builds follow the same path.
 
 This is a side project. Gentoo-based [RegicideOS](https://github.com/awdemos/RegicideOS) remains the primary distribution.
 
@@ -228,7 +228,7 @@ After a successful build, metrics are written under `build-system/arch/output/` 
 
 ARM64 BUILD
 
-The ARM64 variant builds an Arch-based **aarch64** rootfs, SquashFS image, and unencrypted systemd-boot QCOW2 VM disk using `build-system/dagger_pipeline_arm64.py`. Tested on NVIDIA Spark hardware. The ARM64 image ships without NVIDIA drivers (`REGICIDE_ENABLE_NVIDIA` defaults to `0` in the ARM64 pipeline); graphics run on virtio-gpu.
+The ARM64 variant builds an Arch-based **aarch64** rootfs, SquashFS image, and unencrypted systemd-boot QCOW2 VM disk using `build-system/dagger_pipeline_arm64.py`. Tested on NVIDIA Spark hardware. The ARM64 pipeline builds the image without NVIDIA drivers (`REGICIDE_ENABLE_NVIDIA` defaults to `0`; earlier published ARM64 images were built with the stack enabled — rebuild to drop it). Graphics run on virtio-gpu.
 
 ### Host prerequisites
 
