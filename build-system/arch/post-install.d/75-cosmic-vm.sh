@@ -57,7 +57,8 @@ EOF
 cat > /usr/local/bin/keep-cosmic-awake <<'EOF'
 #!/bin/bash
 set -e
-systemd-inhibit --what=idle --who="keep-cosmic-awake" --why="Keep VM display visible" sleep infinity &
+# Inhibit sleep/shutdown too — the power applet's explicit suspension bypasses the idle hint.
+systemd-inhibit --what=idle:sleep:shutdown:handle-power-key:handle-suspend-key --who="keep-cosmic-awake" --why="Keep VM display visible" sleep infinity &
 INHIBIT_PID=$!
 cleanup() { kill "$INHIBIT_PID" 2>/dev/null || true; }
 trap cleanup EXIT
