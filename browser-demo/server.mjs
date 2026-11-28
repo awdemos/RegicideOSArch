@@ -12,8 +12,11 @@ import { fileURLToPath } from "url";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const DIST = "/tmp/unkernel-work/node_modules/unkernel/dist";
+const VENDOR = "/tmp/unkernel-work/node_modules/@xterm/xterm";
+const FIT = "/tmp/unkernel-work/node_modules/@xterm/addon-fit/lib/addon-fit.mjs";
 const IMAGE = "/home/andrewh/code/RegicideOSArch/build-system/arch/output/regicide-arch-arm64.ext4";
 const PORT = 8091;
+const HOST = process.env.HOST || "127.0.0.1";
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -89,6 +92,15 @@ const server = http.createServer((req, res) => {
       }
       return sendFile(req, res, file, headOnly);
     }
+    if (p === "/vendor/xterm.js") {
+      return sendFile(req, res, path.join(VENDOR, "lib", "xterm.js"), headOnly);
+    }
+    if (p === "/vendor/xterm.css") {
+      return sendFile(req, res, path.join(VENDOR, "css", "xterm.css"), headOnly);
+    }
+    if (p === "/vendor/xterm-fit.mjs") {
+      return sendFile(req, res, FIT, headOnly);
+    }
     if (p.startsWith("/img/")) {
       const rel = p.slice("/img/".length);
       if (rel !== "regicide-arch-arm64.ext4") {
@@ -103,6 +115,6 @@ const server = http.createServer((req, res) => {
 });
 
 server.on("error", (e) => { console.error("server error:", e.message); process.exit(1); });
-server.listen(PORT, "127.0.0.1", () => {
-  console.log(`serving on http://127.0.0.1:${PORT}/ (page /, dist /dist/, image /img/regicide-arch-arm64.ext4)`);
+server.listen(PORT, HOST, () => {
+  console.log(`serving on http://${HOST}:${PORT}/ (page /, dist /dist/, vendor /vendor/xterm.js, image /img/regicide-arch-arm64.ext4)`);
 });
