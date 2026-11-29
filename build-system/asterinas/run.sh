@@ -22,7 +22,7 @@ if [[ ! -f "${ASTERINAS_DIR}/Makefile" ]]; then
 fi
 
 mkdir -p "${OUTPUT_DIR}"
-mkdir -p "${CACHE_DIR}/rustup" "${CACHE_DIR}/cargo"
+mkdir -p "${CACHE_DIR}/rustup" "${CACHE_DIR}/cargo/registry" "${CACHE_DIR}/cargo/git"
 
 echo "Booting Asterinas kernel using ${IMAGE_TAG}..."
 echo "Run log: ${LOG_FILE}"
@@ -59,7 +59,8 @@ fi
 
 docker run --rm -i "${TTY_ARGS[@]}" "${DOCKER_DEV_FLAGS[@]}" \
     -v "${CACHE_DIR}/rustup:/root/.rustup" \
-    -v "${CACHE_DIR}/cargo:/root/.cargo" \
+    -v "${CACHE_DIR}/cargo/registry:/root/.cargo/registry" \
+    -v "${CACHE_DIR}/cargo/git:/root/.cargo/git" \
     -v "${ASTERINAS_DIR}:/root/asterinas" \
     "${IMAGE_TAG}" \
-    bash -c "rustup toolchain install ${RUST_TOOLCHAIN} --component rust-src,rustc-dev,llvm-tools-preview --target x86_64-unknown-none,riscv64imac-unknown-none-elf,loongarch64-unknown-none-softfloat,aarch64-unknown-none-softfloat && export RUSTUP_TOOLCHAIN=${RUST_TOOLCHAIN} && cd /root/asterinas && make run_kernel" 2>&1 | tee "${LOG_FILE}"
+    bash -c "/root/.cargo/bin/rustup toolchain install ${RUST_TOOLCHAIN} --component rust-src,rustc-dev,llvm-tools-preview --target x86_64-unknown-none,riscv64imac-unknown-none-elf,loongarch64-unknown-none-softfloat,aarch64-unknown-none-softfloat && export RUSTUP_TOOLCHAIN=${RUST_TOOLCHAIN} && cd /root/asterinas && make run_kernel" 2>&1 | tee "${LOG_FILE}"
