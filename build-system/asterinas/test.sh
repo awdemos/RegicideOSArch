@@ -33,6 +33,14 @@ if [[ ! -f "${ASTERINAS_DIR}/Makefile" ]]; then
     exit 1
 fi
 
+# Base device flags. Mount only /dev/kvm when available; mounting the whole
+# /dev tree breaks the initramfs build under rootless Docker because the
+# container cannot chown host pseudo-terminal devices.
+DOCKER_DEV_FLAGS=("--privileged" "--network=host")
+if [[ -c /dev/kvm ]]; then
+    DOCKER_DEV_FLAGS+=("-v" "/dev/kvm:/dev/kvm")
+fi
+
 # Restore ownership of files the privileged container may create as root.
 fix_ownership() {
     if [[ -d "${ASTERINAS_DIR}" ]]; then
@@ -47,25 +55,41 @@ trap fix_ownership EXIT
 echo "Smoke test: build + short boot of Asterinas using ${IMAGE_TAG}..."
 echo "Test log: ${LOG_FILE}"
 
+BUILD_STATUS=1
+BOOT_STATUS=1
+
 {
     echo "=== Building kernel ==="
-    docker run --rm -i ${TTY_FLAG} --privileged --network=host \
-        -v /dev:/dev \
+    if docker run --rm -i ${TTY_FLAG} "${DOCKER_DEV_FLAGS[@]}" \
         -v "${ASTERINAS_DIR}:/root/asterinas" \
         "${IMAGE_TAG}" \
-        bash -c "cd /root/asterinas && make kernel"
+        bash -c "cd /root/asterinas && make kernel"; then
+        BUILD_STATUS=0
+        echo "Build: OK"
+    else
+        echo "Build: FAILED"
+    fi
     fix_ownership
 
-    echo "=== Short boot test (${TIMEOUT_SECONDS}s timeout) ==="
-    timeout "${TIMEOUT_SECONDS}" docker run --rm -i ${TTY_FLAG} --privileged --network=host \
-        -v /dev:/dev \
-        -v "${ASTERINAS_DIR}:/root/asterinas" \
-        "${IMAGE_TAG}" \
-        bash -c "cd /root/asterinas && make run_kernel" || true
-    fix_ownership
+    if [[ ${BUILD_STATUS} -eq 0 ]]; then
+        echo "=== Short boot test (${TIMEOUT_SECONDS}s timeout) ==="
+        if timeout "${TIMEOUT_SECONDS}" docker run --rm -i ${TTY_FLAG} "${DOCKER_DEV_FLAGS[@]}" \
+            -v "${ASTERINAS_DIR}:/root/asterinas" \
+            "${IMAGE_TAG}" \
+            bash -c "cd /root/asterinas && make run_kernel"; then
+            BOOT_STATUS=0
+            echo "Boot: OK"
+        else
+            echo "Boot: FAILED or TIMED OUT"
+        fi
+        fix_ownership
+    else
+        echo "Boot: SKIPPED (build failed)"
+    fi
 } 2>&1 | tee "${LOG_FILE}"
 
-if grep -Eiq "asterinas.*kernel|welcome to asterinas|boot.*successful" "${LOG_FILE}" 2>/dev/null; then
+if [[ ${BUILD_STATUS} -eq 0 && ${BOOT_STATUS} -eq 0 ]] && \
+   grep -Eiq "asterinas.*kernel|welcome to asterinas|boot.*successful" "${LOG_FILE}" 2>/dev/null; then
     echo "PASS: Asterinas build and boot smoke test completed."
 else
     echo "WARN: Smoke test finished but no boot markers found in log."
