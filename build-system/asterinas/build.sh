@@ -68,7 +68,7 @@ docker run --rm -i ${TTY_FLAG} "${DOCKER_DEV_FLAGS[@]}" \
     -v "${CACHE_DIR}/cargo/git:/root/.cargo/git" \
     -v "${ASTERINAS_DIR}:/root/asterinas" \
     "${IMAGE_TAG}" \
-    bash -c "cd /root/asterinas && make kernel" 2>&1 | tee "${LOG_FILE}"
+    bash -c "cd /root/asterinas && patch -d /root/asterinas -p1 --forward --reject-file=- < /root/asterinas/build-system/asterinas/unwinding-pin.patch || true && make kernel" 2>&1 | tee "${LOG_FILE}"
 
 # Copy the primary kernel artifact out if it exists.
 KERNEL_ELF="${ASTERINAS_DIR}/target/osdk/asterinas-osdk-bin.elf"
