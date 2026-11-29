@@ -32,6 +32,18 @@ Run the smoke test (build + short boot):
 ./build-system/asterinas/test.sh
 ```
 
+Run the in-kernel test suite (builds and boots a test image per crate group):
+
+```bash
+./build-system/asterinas/test-kernel.sh
+```
+
+The default timeout for the kernel test suite is 30 minutes. Override it with:
+
+```bash
+ASTERINAS_KTEST_TIMEOUT=1200 ./build-system/asterinas/test-kernel.sh
+```
+
 ## How it works
 
 `common.sh` holds shared configuration and helpers used by the three scripts:
