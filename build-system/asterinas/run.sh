@@ -27,6 +27,26 @@ mkdir -p "${CACHE_DIR}/rustup" "${CACHE_DIR}/cargo"
 echo "Booting Asterinas kernel using ${IMAGE_TAG}..."
 echo "Run log: ${LOG_FILE}"
 
+# The privileged container runs as root and may leave root-owned files in the
+# Asterinas build tree and local cache. Restore ownership on exit so local
+# builds can keep working.
+fix_ownership() {
+    local owner
+    owner="$(id -u):$(id -g)"
+    if command -v sudo >/dev/null 2>&1; then
+        sudo chown -R "${owner}" \
+            "${ASTERINAS_DIR}/target" \
+            "${ASTERINAS_DIR}/build" \
+            "${CACHE_DIR}" 2>/dev/null || true
+    else
+        chown -R "${owner}" \
+            "${ASTERINAS_DIR}/target" \
+            "${ASTERINAS_DIR}/build" \
+            "${CACHE_DIR}" 2>/dev/null || true
+    fi
+}
+trap fix_ownership EXIT
+
 TTY_ARGS=()
 if [[ -t 0 ]]; then
     TTY_ARGS=("-t")
@@ -43,14 +63,3 @@ docker run --rm -i "${TTY_ARGS[@]}" "${DOCKER_DEV_FLAGS[@]}" \
     -v "${ASTERINAS_DIR}:/root/asterinas" \
     "${IMAGE_TAG}" \
     bash -c "rustup toolchain install ${RUST_TOOLCHAIN} --component rust-src,rustc-dev,llvm-tools-preview --target x86_64-unknown-none,riscv64imac-unknown-none-elf,loongarch64-unknown-none-softfloat,aarch64-unknown-none-softfloat && export RUSTUP_TOOLCHAIN=${RUST_TOOLCHAIN} && cd /root/asterinas && make run_kernel" 2>&1 | tee "${LOG_FILE}"
-
-# The privileged container runs as root and may leave root-owned files in the
-# Asterinas build tree. Restore ownership so local builds can keep working.
-if [[ -d "${ASTERINAS_DIR}" ]]; then
-    OWNER_CMD=("chown" "-R" "$(id -u):$(id -g)" "${ASTERINAS_DIR}/target" "${ASTERINAS_DIR}/build")
-    if command -v sudo >/dev/null 2>&1; then
-        sudo "${OWNER_CMD[@]}" || true
-    else
-        "${OWNER_CMD[@]}" || true
-    fi
-fi

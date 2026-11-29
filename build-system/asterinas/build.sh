@@ -34,8 +34,26 @@ echo "Building Asterinas kernel using ${IMAGE_TAG}..."
 echo "Build log: ${LOG_FILE}"
 
 # WARNING: The Asterinas dev container runs as root. Building inside it may
-# create root-owned files under vendor/asterinas/target/ and
-# vendor/asterinas/build/. Ownership is restored to the current user below.
+# create root-owned files under vendor/asterinas/target/,
+# vendor/asterinas/build/, and build-system/asterinas/.cache/. Ownership is
+# restored to the current user on exit via the trap below.
+fix_ownership() {
+    local owner
+    owner="$(id -u):$(id -g)"
+    if command -v sudo >/dev/null 2>&1; then
+        sudo chown -R "${owner}" \
+            "${ASTERINAS_DIR}/target" \
+            "${ASTERINAS_DIR}/build" \
+            "${CACHE_DIR}" 2>/dev/null || true
+    else
+        chown -R "${owner}" \
+            "${ASTERINAS_DIR}/target" \
+            "${ASTERINAS_DIR}/build" \
+            "${CACHE_DIR}" 2>/dev/null || true
+    fi
+}
+trap fix_ownership EXIT
+
 TTY_FLAG=""
 if [[ -t 0 ]]; then TTY_FLAG="-t"; fi
 
@@ -50,23 +68,6 @@ docker run --rm -i ${TTY_FLAG} "${DOCKER_DEV_FLAGS[@]}" \
     -v "${ASTERINAS_DIR}:/root/asterinas" \
     "${IMAGE_TAG}" \
     bash -c "rustup toolchain install ${RUST_TOOLCHAIN} --component rust-src,rustc-dev,llvm-tools-preview --target x86_64-unknown-none,riscv64imac-unknown-none-elf,loongarch64-unknown-none-softfloat,aarch64-unknown-none-softfloat && export RUSTUP_TOOLCHAIN=${RUST_TOOLCHAIN} && cd /root/asterinas && make kernel" 2>&1 | tee "${LOG_FILE}"
-
-# Restore ownership of build artifacts created by the root-run container.
-if [[ -d "${ASTERINAS_DIR}/target" ]]; then
-    if command -v sudo >/dev/null 2>&1; then
-        sudo chown -R "$(id -u):$(id -g)" "${ASTERINAS_DIR}/target" || true
-    else
-        chown -R "$(id -u):$(id -g)" "${ASTERINAS_DIR}/target" || true
-    fi
-fi
-
-if [[ -d "${ASTERINAS_DIR}/build" ]]; then
-    if command -v sudo >/dev/null 2>&1; then
-        sudo chown -R "$(id -u):$(id -g)" "${ASTERINAS_DIR}/build" || true
-    else
-        chown -R "$(id -u):$(id -g)" "${ASTERINAS_DIR}/build" || true
-    fi
-fi
 
 # Copy the primary kernel artifact out if it exists.
 KERNEL_ELF="${ASTERINAS_DIR}/target/osdk/asterinas-osdk-bin.elf"
