@@ -62,5 +62,6 @@ docker run --rm -i "${TTY_ARGS[@]}" "${DOCKER_DEV_FLAGS[@]}" \
     -v "${CACHE_DIR}/cargo/registry:/root/.cargo/registry" \
     -v "${CACHE_DIR}/cargo/git:/root/.cargo/git" \
     -v "${ASTERINAS_DIR}:/root/asterinas" \
+    -v "${SCRIPT_DIR}/unwinding-pin.patch:/root/unwinding-pin.patch" \
     "${IMAGE_TAG}" \
-    bash -c "cd /root/asterinas && patch -d /root/asterinas -p1 --forward --reject-file=- < /root/asterinas/build-system/asterinas/unwinding-pin.patch || true && make run_kernel" 2>&1 | tee "${LOG_FILE}"
+    bash -c "cd /root/asterinas && patch -d /root/asterinas -p1 --forward --reject-file=- < /root/unwinding-pin.patch || true && make run_kernel" 2>&1 | tee "${LOG_FILE}"

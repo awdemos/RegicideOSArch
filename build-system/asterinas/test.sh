@@ -81,8 +81,9 @@ BOOT_STATUS=1
         -v "${CACHE_DIR}/cargo/registry:/root/.cargo/registry" \
         -v "${CACHE_DIR}/cargo/git:/root/.cargo/git" \
         -v "${ASTERINAS_DIR}:/root/asterinas" \
+        -v "${SCRIPT_DIR}/unwinding-pin.patch:/root/unwinding-pin.patch" \
         "${IMAGE_TAG}" \
-        bash -c "cd /root/asterinas && patch -d /root/asterinas -p1 --forward --reject-file=- < /root/asterinas/build-system/asterinas/unwinding-pin.patch || true && make kernel"; then
+        bash -c "cd /root/asterinas && patch -d /root/asterinas -p1 --forward --reject-file=- < /root/unwinding-pin.patch || true && make kernel"; then
         BUILD_STATUS=0
         echo "Build: OK"
     else
@@ -98,8 +99,9 @@ BOOT_STATUS=1
             -v "${CACHE_DIR}/cargo/registry:/root/.cargo/registry" \
             -v "${CACHE_DIR}/cargo/git:/root/.cargo/git" \
             -v "${ASTERINAS_DIR}:/root/asterinas" \
+            -v "${SCRIPT_DIR}/unwinding-pin.patch:/root/unwinding-pin.patch" \
             "${IMAGE_TAG}" \
-            bash -c "cd /root/asterinas && patch -d /root/asterinas -p1 --forward --reject-file=- < /root/asterinas/build-system/asterinas/unwinding-pin.patch || true && make run_kernel"; then
+            bash -c "cd /root/asterinas && patch -d /root/asterinas -p1 --forward --reject-file=- < /root/unwinding-pin.patch || true && make run_kernel"; then
             BOOT_EXIT=0
         else
             BOOT_EXIT=$?
