@@ -9,7 +9,7 @@ OUTPUT_DIR="${SCRIPT_DIR}/output"
 CACHE_DIR="${SCRIPT_DIR}/.cache"
 LOG_FILE="${OUTPUT_DIR}/test-$(date +%Y%m%d-%H%M%S).log"
 IMAGE_TAG="asterinas/dev:0.19.0-20261012"
-RUST_TOOLCHAIN="nightly-2026-10-15"
+RUST_TOOLCHAIN="nightly-2026-11-15"
 TIMEOUT_SECONDS=120
 
 # Allocate a pseudo-TTY only when stdin is a terminal so CI/non-TTY runs keep working.
