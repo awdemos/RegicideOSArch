@@ -322,6 +322,27 @@ wsl -d RegicideOSArch
 
 SAFETY: Default credentials are `regicide` / `regicide`. `wsl.conf` sets `regicide` as the default user and enables systemd.
 
+## Experimental: Asterinas kernel
+
+An experimental harness for building and booting the [Asterinas](https://github.com/asterinas/asterinas) kernel alongside this codebase is provided under `build-system/asterinas/`. It is a research target, not a replacement for the Linux kernel that RegicideOSArch uses.
+
+```bash
+# Build the Asterinas kernel
+cd build-system/asterinas
+./build.sh
+
+# Boot it interactively in QEMU
+./run.sh
+
+# Run a build + short-boot smoke test
+./test.sh
+
+# Run the Asterinas in-kernel test suite (longer)
+./test-kernel.sh
+```
+
+See `build-system/asterinas/README.md` for prerequisites, the compatibility patch, and how the harness is structured.
+
 ## Operate
 
 RegicideOSArch ships with a small update and rollback toolkit. It operates on the Btrfs `/overlay` subvolumes (`etc`, `var`, `usr`) and snapshots them under `/roots/.regicide-snapshots`. All commands require root privileges.
