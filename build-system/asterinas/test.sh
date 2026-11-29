@@ -36,6 +36,11 @@ if [[ ! -f "${ASTERINAS_DIR}/Makefile" ]]; then
     exit 1
 fi
 
+if [[ ! -e "${ASTERINAS_DIR}/.git" ]]; then
+    echo "FAIL: vendor/asterinas exists but is not a git checkout." >&2
+    exit 1
+fi
+
 # Base device flags. Mount only /dev/kvm when available; mounting the whole
 # /dev tree breaks the initramfs build under rootless Docker because the
 # container cannot chown host pseudo-terminal devices.
