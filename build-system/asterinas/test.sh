@@ -6,8 +6,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 ASTERINAS_DIR="${PROJECT_ROOT}/vendor/asterinas"
 OUTPUT_DIR="${SCRIPT_DIR}/output"
+CACHE_DIR="${SCRIPT_DIR}/.cache"
 LOG_FILE="${OUTPUT_DIR}/test-$(date +%Y%m%d-%H%M%S).log"
 IMAGE_TAG="asterinas/dev:0.19.0-20261012"
+RUST_TOOLCHAIN="nightly-2026-10-15"
 TIMEOUT_SECONDS=120
 
 # Allocate a pseudo-TTY only when stdin is a terminal so CI/non-TTY runs keep working.
@@ -17,6 +19,7 @@ if [[ -t 0 ]]; then
 fi
 
 mkdir -p "${OUTPUT_DIR}"
+mkdir -p "${CACHE_DIR}/rustup" "${CACHE_DIR}/cargo"
 
 if ! command -v docker >/dev/null 2>&1; then
     echo "FAIL: docker is required but not installed." >&2
@@ -61,9 +64,11 @@ BOOT_STATUS=1
 {
     echo "=== Building kernel ==="
     if docker run --rm -i ${TTY_FLAG} "${DOCKER_DEV_FLAGS[@]}" \
+        -v "${CACHE_DIR}/rustup:/root/.rustup" \
+        -v "${CACHE_DIR}/cargo:/root/.cargo" \
         -v "${ASTERINAS_DIR}:/root/asterinas" \
         "${IMAGE_TAG}" \
-        bash -c "cd /root/asterinas && make kernel"; then
+        bash -c "rustup toolchain install ${RUST_TOOLCHAIN} --component rust-src,rustc-dev,llvm-tools-preview --target x86_64-unknown-none,riscv64imac-unknown-none-elf,loongarch64-unknown-none-softfloat,aarch64-unknown-none-softfloat && export RUSTUP_TOOLCHAIN=${RUST_TOOLCHAIN} && cd /root/asterinas && make kernel"; then
         BUILD_STATUS=0
         echo "Build: OK"
     else
@@ -74,9 +79,11 @@ BOOT_STATUS=1
     if [[ ${BUILD_STATUS} -eq 0 ]]; then
         echo "=== Short boot test (${TIMEOUT_SECONDS}s timeout) ==="
         if timeout "${TIMEOUT_SECONDS}" docker run --rm -i ${TTY_FLAG} "${DOCKER_DEV_FLAGS[@]}" \
+            -v "${CACHE_DIR}/rustup:/root/.rustup" \
+            -v "${CACHE_DIR}/cargo:/root/.cargo" \
             -v "${ASTERINAS_DIR}:/root/asterinas" \
             "${IMAGE_TAG}" \
-            bash -c "cd /root/asterinas && make run_kernel"; then
+            bash -c "rustup toolchain install ${RUST_TOOLCHAIN} --component rust-src,rustc-dev,llvm-tools-preview --target x86_64-unknown-none,riscv64imac-unknown-none-elf,loongarch64-unknown-none-softfloat,aarch64-unknown-none-softfloat && export RUSTUP_TOOLCHAIN=${RUST_TOOLCHAIN} && cd /root/asterinas && make run_kernel"; then
             BOOT_STATUS=0
             echo "Boot: OK"
         else
@@ -86,9 +93,9 @@ BOOT_STATUS=1
     else
         echo "Boot: SKIPPED (build failed)"
     fi
-} 2>&1 | tee "${LOG_FILE}"
+} > >(tee "${LOG_FILE}") 2>&1
 
-if [[ ${BUILD_STATUS} -eq 0 && ${BOOT_STATUS} -eq 0 ]] && \
+if [[ ${BUILD_STATUS} -eq 0 && ${BOOT_STATUS} -eq 0 ]] &&
    grep -Eiq "asterinas.*kernel|welcome to asterinas|boot.*successful" "${LOG_FILE}" 2>/dev/null; then
     echo "PASS: Asterinas build and boot smoke test completed."
 else
