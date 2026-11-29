@@ -20,6 +20,11 @@ if [[ ! -f "${ASTERINAS_DIR}/Makefile" ]]; then
     exit 1
 fi
 
+if [[ ! -e "${ASTERINAS_DIR}/.git" ]]; then
+    echo "Error: vendor/asterinas exists but is not a git checkout." >&2
+    exit 1
+fi
+
 mkdir -p "${OUTPUT_DIR}"
 mkdir -p "${CACHE_DIR}/rustup" "${CACHE_DIR}/cargo/registry" "${CACHE_DIR}/cargo/git"
 
