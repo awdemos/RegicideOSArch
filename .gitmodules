@@ -1,0 +1,3 @@
+[submodule "vendor/asterinas"]
+	path = vendor/asterinas
+	url = https://github.com/asterinas/asterinas
