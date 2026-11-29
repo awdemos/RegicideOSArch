@@ -108,7 +108,7 @@ BOOT_STATUS=1
         fi
 
         if [[ ${BOOT_EXIT} -eq 0 ]] || \
-           grep -Eiq "asterinas.*kernel|welcome to asterinas|boot.*successful" "${LOG_FILE}" 2>/dev/null; then
+           grep -Eiq "spawn the first kernel thread|initramfs is ready|running /init|presented by the asterinas developers" "${LOG_FILE}" 2>/dev/null; then
             BOOT_STATUS=0
             echo "Boot: OK"
         else
@@ -121,7 +121,7 @@ BOOT_STATUS=1
 } > >(tee "${LOG_FILE}") 2>&1
 
 if [[ ${BUILD_STATUS} -eq 0 && ${BOOT_STATUS} -eq 0 ]] &&
-   grep -Eiq "asterinas.*kernel|welcome to asterinas|boot.*successful" "${LOG_FILE}" 2>/dev/null; then
+   grep -Eiq "spawn the first kernel thread|initramfs is ready|running /init|presented by the asterinas developers" "${LOG_FILE}" 2>/dev/null; then
     echo "PASS: Asterinas build and boot smoke test completed."
 else
     echo "WARN: Smoke test finished but no boot markers found in log."
