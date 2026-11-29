@@ -1,6 +1,7 @@
 # Build artifacts
 build-system/arch/output/
 build-system/catalyst/output/
+build-system/asterinas/.cache/
 *.qcow2
 *.tar.xz
 *.img

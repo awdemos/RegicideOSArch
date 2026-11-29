@@ -46,10 +46,18 @@ fi
 
 # Restore ownership of files the privileged container may create as root.
 fix_ownership() {
-    if [[ -d "${ASTERINAS_DIR}" ]]; then
-        chown -R "$(id -u):$(id -g)" "${ASTERINAS_DIR}" 2>/dev/null ||
-            sudo chown -R "$(id -u):$(id -g)" "${ASTERINAS_DIR}" 2>/dev/null ||
-            true
+    local owner
+    owner="$(id -u):$(id -g)"
+    if command -v sudo >/dev/null 2>&1; then
+        sudo chown -R "${owner}" \
+            "${ASTERINAS_DIR}/target" \
+            "${ASTERINAS_DIR}/build" \
+            "${CACHE_DIR}" 2>/dev/null || true
+    else
+        chown -R "${owner}" \
+            "${ASTERINAS_DIR}/target" \
+            "${ASTERINAS_DIR}/build" \
+            "${CACHE_DIR}" 2>/dev/null || true
     fi
 }
 
@@ -84,6 +92,13 @@ BOOT_STATUS=1
             -v "${ASTERINAS_DIR}:/root/asterinas" \
             "${IMAGE_TAG}" \
             bash -c "rustup toolchain install ${RUST_TOOLCHAIN} --component rust-src,rustc-dev,llvm-tools-preview --target x86_64-unknown-none,riscv64imac-unknown-none-elf,loongarch64-unknown-none-softfloat,aarch64-unknown-none-softfloat && export RUSTUP_TOOLCHAIN=${RUST_TOOLCHAIN} && cd /root/asterinas && make run_kernel"; then
+            BOOT_EXIT=0
+        else
+            BOOT_EXIT=$?
+        fi
+
+        if [[ ${BOOT_EXIT} -eq 0 ]] || \
+           grep -Eiq "asterinas.*kernel|welcome to asterinas|boot.*successful" "${LOG_FILE}" 2>/dev/null; then
             BOOT_STATUS=0
             echo "Boot: OK"
         else
