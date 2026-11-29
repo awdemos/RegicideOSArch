@@ -124,5 +124,6 @@ if [[ ${BUILD_STATUS} -eq 0 && ${BOOT_STATUS} -eq 0 ]] &&
    grep -Eiq "spawn the first kernel thread|initramfs is ready|running /init|presented by the asterinas developers" "${LOG_FILE}" 2>/dev/null; then
     echo "PASS: Asterinas build and boot smoke test completed."
 else
-    echo "WARN: Smoke test finished but no boot markers found in log."
+    echo "FAIL: Smoke test did not complete successfully (build=${BUILD_STATUS}, boot=${BOOT_STATUS})." >&2
+    exit 1
 fi
