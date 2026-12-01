@@ -10,10 +10,10 @@ echo "regicide:regicide" | chpasswd
 passwd -d root || true
 
 mkdir -p /etc/sudoers.d
-cat > /etc/sudoers.d/99-wheel << 'EOF'
+cat > /etc/sudoers.d/10-regicide-wheel << 'EOF'
 %wheel ALL=(ALL:ALL) NOPASSWD: ALL
 EOF
-chmod 0440 /etc/sudoers.d/99-wheel
+chmod 0440 /etc/sudoers.d/10-regicide-wheel
 
 mkdir -p /.recovery/etc /.recovery/home/recovery
 cp /etc/passwd /.recovery/etc/passwd

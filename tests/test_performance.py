@@ -24,6 +24,7 @@ import performance
 class RecordingContainer:
     def __init__(self):
         self.commands = []
+        self.environment = {}
 
     def from_(self, image):
         return self
@@ -36,6 +37,7 @@ class RecordingContainer:
         return self
 
     def with_env_variable(self, name, value):
+        self.environment[name] = value
         return self
 
     def with_directory(self, path, source):
@@ -74,10 +76,12 @@ class FakeExportContainer:
         self.transient_failures = transient_failures or set()
         self.persistent_failures = persistent_failures or set()
         self.attempts = {}
+        self.commands = []
         self.active = 0
         self.max_active = 0
 
     def with_exec(self, command):
+        self.commands.append(command)
         return self
 
     def directory(self, path):
@@ -488,6 +492,37 @@ def test_arm64_failed_export_does_not_write_success_metrics(tmp_path, monkeypatc
     build_iso.assert_not_awaited()
 
 
+def test_arch_base_syncs_pacman_before_installing_base_devel():
+    client = RecordingClient()
+
+    dagger_common.arch_base_container(client, enable_nvidia=True)
+
+    commands = client.builder.commands
+    sync_index = next(i for i, c in enumerate(commands) if c[0] == "bash" and "pacman -Syu --noconfirm archlinux-keyring" in c[2])
+    install_index = next(i for i, c in enumerate(commands) if c[0] == "bash" and "pacman -S --noconfirm base-devel" in c[2])
+    assert sync_index < install_index
+
+
+def test_arch_base_fully_upgrades_pinned_base_image():
+    client = RecordingClient()
+
+    dagger_common.arch_base_container(client)
+
+    assert any(
+        c[0] == "bash" and "pacman -Syu --noconfirm archlinux-keyring" in c[2]
+        for c in client.builder.commands
+    )
+
+
+def test_arch_base_honours_build_jobs():
+    client = RecordingClient()
+
+    with mock.patch.dict(os.environ, {"REGICIDE_BUILD_JOBS": "7"}, clear=True):
+        dagger_common.arch_base_container(client)
+
+    assert client.builder.environment["MAKEFLAGS"] == "-j7"
+
+
 def test_rootfs_tarball_uses_extreme_xz():
     with mock.patch.dict(os.environ, {}, clear=True), mock.patch("os.cpu_count", return_value=16):
         profile = performance.PerformanceProfile.from_environment(True)
@@ -706,10 +741,11 @@ def test_metrics_failed_replace_preserves_existing_file(tmp_path):
 
 
 def test_metrics_filenames_are_distinct():
-    assert len(set(performance.METRICS_FILENAMES.values())) == 3
+    assert len(set(performance.METRICS_FILENAMES.values())) == 4
     assert performance.METRICS_FILENAMES == {
         "x86_64": "regicide-build-metrics.json",
         "arm64": "regicide-build-metrics-arm64.json",
+        "arm64-ext4": "regicide-build-metrics-arm64-ext4.json",
         "wsl": "regicide-build-metrics-wsl.json",
     }
 
@@ -740,6 +776,20 @@ def test_default_export_is_sequential(tmp_path):
     assert container.max_active == 1
     assert output.read_bytes() == b"".join(name.encode() for name in sorted(container.chunk_names))
     assert not list(tmp_path.glob("chunk_*"))
+
+
+def test_export_split_uses_busybox_compatible_options(tmp_path):
+    container = FakeExportContainer()
+
+    asyncio.run(dagger_pipeline.export_tarball_in_chunks(
+        container,
+        "/tmp/artifact.img",
+        tmp_path / "artifact.img",
+    ))
+
+    split_command = container.commands[0][2]
+    assert "split -b 2147483648 -a 4 /tmp/artifact.img" in split_command
+    assert " -d " not in split_command
 
 
 def test_export_retries_and_cleans_failures(tmp_path):

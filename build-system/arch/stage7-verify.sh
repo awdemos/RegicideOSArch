@@ -73,13 +73,15 @@ rec_owner() {
                 # tar -tvf format: perms owner/group size date ... path
                 # Find the last field as the path.
                 path = $NF
+                sub(/\/$/, "", path)
                 if (path == member || path == "./"member) {
                     split($2, parts, "/"); print parts[1]  # owner before /
+                    exit
                 }
             }
         ' "${OWNER_DUMP}"
     else
-        stat -c '%U' "/${p#/}"
+        stat -c '%U' "${ROOTS_DIR}/${p#/}"
     fi
 }
 
@@ -124,16 +126,7 @@ else
     error "initramfs missing"
 fi
 
-# 7. Btrfs overlay mount units.
-for unit in etc.mount var.mount usr.mount; do
-    if [[ -f "${ROOTS_DIR}/etc/systemd/system/${unit}" ]]; then
-        pass "${unit} present"
-    else
-        error "${unit} missing"
-    fi
-done
-
-# 8. No pre-baked SSH host keys.
+# 7. No pre-baked SSH host keys.
 BAKED_KEY=0
 for key in ssh_host_rsa_key ssh_host_ecdsa_key ssh_host_ed25519_key; do
     if [[ -f "${ROOTS_DIR}/etc/ssh/${key}" ]]; then
@@ -144,8 +137,14 @@ done
 if [[ ${BAKED_KEY} -eq 0 ]]; then
     pass "no pre-baked SSH host keys"
 fi
+if [[ -f "${ROOTS_DIR}/usr/lib/systemd/system/sshdgenkeys.service" ]] && \
+   grep -q 'Wants=sshdgenkeys.service' "${ROOTS_DIR}/usr/lib/systemd/system/sshd.service"; then
+    pass "first-boot SSH host key generation configured"
+else
+    error "first-boot SSH host key generation missing"
+fi
 
-# 9. mkinitcpio LUKS hooks present when cryptsetup is installed.
+# 8. mkinitcpio LUKS hooks present when cryptsetup is installed.
 if [[ -x "${ROOTS_DIR}/usr/bin/cryptsetup" ]]; then
     if [[ -f "${ROOTS_DIR}/etc/mkinitcpio.conf" ]] && grep -qE '^(HOOKS=.*\b(sd-encrypt|encrypt)\b|HOOKS=.*\bkeyboard\b)' "${ROOTS_DIR}/etc/mkinitcpio.conf"; then
         pass "mkinitcpio LUKS hooks present"

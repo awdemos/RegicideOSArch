@@ -7,20 +7,24 @@ rm -rf /opt
 mkdir -p /usr/opt
 ln -sf /usr/opt /
 
-chown --from=1001:1001 root:root /etc -R || true
-chown --from=1001:1001 root:root / || true
-chown --from=1001:1001 root:root /boot -R || true
-chown --from=1001:1001 root:root /overlay -R || true
-chown --from=1001:1001 root:root /roots -R || true
-chown --from=1001:1001 root:root /usr -R || true
-chown --from=1001:1001 root:root /var -R || true
-chown --from=1001:1001 root:root /home -R || true
+# Ownership resets: ensure root owns these paths regardless of the uid that ran
+# the chroot. Iterate over the uids that have historically been observed.
+for uid in 1000 1001; do
+    chown --from="${uid}:${uid}" root:root / || true
+    for path in /etc /boot /overlay /roots /usr /var; do
+        chown --from="${uid}:${uid}" root:root "${path}" -R || true
+    done
+done
 
-chown --from=1000:1000 root:root /etc -R || true
-chown --from=1000:1000 root:root / || true
-chown --from=1000:1000 root:root /boot -R || true
-chown --from=1000:1000 root:root /overlay -R || true
-chown --from=1000:1000 root:root /roots -R || true
-chown --from=1000:1000 root:root /usr -R || true
-chown --from=1000:1000 root:root /var -R || true
-chown --from=1000:1000 root:root /home -R || true
+chown root:root /home
+chown -R regicide:regicide /home/regicide
+chown -R 1001:1001 /.recovery/home/recovery
+
+# /etc/hosts and /etc/fstab may be read-only bind mounts inside the exec
+# container; skip ownership/chmod when they can't be modified.
+for f in /etc/hosts /etc/fstab; do
+    if [[ -w "${f}" ]]; then
+        chown regicide:regicide "${f}" 2>/dev/null || true
+        chmod 0664 "${f}" 2>/dev/null || true
+    fi
+done
