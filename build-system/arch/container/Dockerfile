@@ -32,6 +32,10 @@ RUN pacman-key --init && \
     && \
     rm -rf /var/cache/pacman/pkg/* /tmp/regicide-packages
 
+# Pin and install opencode-ai globally so the agent is available system-wide.
+# Installing here (before post-install.sh) keeps the layer cache-friendly.
+RUN npm install -g --allow-scripts=opencode-ai opencode-ai@1.19.6 || true
+
 # Copy and run post-install configuration.
 COPY build-system/arch/container/post-install.sh /tmp/post-install.sh
 RUN bash /tmp/post-install.sh && rm /tmp/post-install.sh

@@ -188,20 +188,14 @@ guestfish <<GFISH
   mkdir-p /tmp
 GFISH
 
-rm -f "${PLAIN_TAR}"
-
-# Populate the separate HOME partition with /home contents from the tarball.
-# Without this, LABEL=HOME mounts an empty /home and the regicide user has no home directory.
+# Populate the separate HOME partition with /home contents from the plain tarball.
+# This avoids re-decompressing the compressed tarball; the /home staging is
+# extracted from the same plain tar used for ROOTS.
 echo "Extracting /home contents for HOME partition..."
 rm -rf /tmp/regicide-home-staging
 mkdir -p /tmp/regicide-home-staging
-if [[ "${TARBALL}" == *.tar.xz || "${TARBALL}" == *.txz ]]; then
-    xz -cd "${TARBALL}" | tar -C /tmp/regicide-home-staging -f - --wildcards --extract 'home/*' 2>/dev/null || true
-elif [[ "${TARBALL}" == *.tar.gz || "${TARBALL}" == *.tgz ]]; then
-    tar -C /tmp/regicide-home-staging -f "${TARBALL}" --wildcards --extract 'home/*' 2>/dev/null || true
-else
-    tar -C /tmp/regicide-home-staging -f "${TARBALL}" --wildcards --extract 'home/*' 2>/dev/null || true
-fi
+tar -C /tmp/regicide-home-staging -f "${PLAIN_TAR}" --wildcards --extract 'home/*' 2>/dev/null || true
+rm -f "${PLAIN_TAR}"
 # Fix ownership of staged home contents on the host before copying into the image.
 if [[ -d /tmp/regicide-home-staging/home/regicide ]]; then
     chown -R 1000:1000 /tmp/regicide-home-staging/home/regicide
