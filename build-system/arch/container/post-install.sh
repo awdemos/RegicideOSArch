@@ -24,9 +24,6 @@ sed -i 's/^#*UsePAM.*/UsePAM yes/' /etc/ssh/sshd_config
 # Ensure host keys directory exists (keys are persisted via volume at runtime).
 mkdir -p /data/etc/ssh
 
-# Install opencode-ai globally so the agent is available system-wide.
-npm install -g --allow-scripts=opencode-ai opencode-ai@latest || true
-
 # Clean pacman cache to keep image size down.
 rm -rf /var/cache/pacman/pkg/*
 

@@ -364,6 +364,9 @@ checks=(
     "etc-fs-btrfs:findmnt -n -o FSTYPE /etc | grep -q btrfs && echo btrfs:btrfs"
     "var-fs-btrfs:findmnt -n -o FSTYPE /var | grep -q btrfs && echo btrfs:btrfs"
     "usr-fs-btrfs:findmnt -n -o FSTYPE --target /usr | grep -q btrfs && echo btrfs:btrfs"
+    "etc-mount-unit:systemctl is-enabled etc.mount:enabled"
+    "var-mount-unit:systemctl is-enabled var.mount:enabled"
+    "usr-mount-unit:systemctl is-enabled usr.mount:enabled"
 
     # 6. Root immutability
     "usr-bin-readonly:bash -c 'if touch /usr/bin/.smoke-test 2>/dev/null; then rm -f /usr/bin/.smoke-test; echo writable; else echo readonly; fi':readonly"
@@ -417,7 +420,7 @@ checks=(
     "resolv-conf:cat /etc/resolv.conf:nameserver"
     "ssh-listen:ss -tlnp | grep -q LISTEN && echo listening:listening"
     "podman-smoke:export HOME=/home/regicide XDG_RUNTIME_DIR=/run/user/1000; timeout 120 podman run --rm docker.io/library/alpine echo podman-smoke-ok:podman-smoke-ok"
-    "sshd-keygen:systemctl is-active sshd-keygen@ed25519.service || systemctl is-active sshd-keygen@rsa.service || ls /etc/ssh/ssh_host_ed25519_key /etc/ssh/ssh_host_rsa_key 2>/dev/null:ssh_host"
+    "sshd-keygen:systemctl is-active --quiet sshdgenkeys.service && ls /etc/ssh/ssh_host_ed25519_key /etc/ssh/ssh_host_rsa_key 2>/dev/null:ssh_host"
     "sudoers-dropin:sudo cat /etc/sudoers.d/10-regicide-wheel:%wheel"
     "root-password:getent passwd root | grep -q root && echo root-ok:root-ok"
 )
