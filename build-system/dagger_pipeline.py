@@ -160,6 +160,7 @@ async def build_arch_cosmic(
     client: dagger.Client,
     enable_nvidia: bool = True,
     defer_flatpaks: bool = True,
+    include_vm_extras: bool = True,
     profile: performance.PerformanceProfile | None = None,
 ) -> dagger.Container:
     """Build RegicideOSArch COSMIC rootfs in an Arch Linux container."""
@@ -167,23 +168,27 @@ async def build_arch_cosmic(
     if profile is None:
         profile = performance.PerformanceProfile.from_environment(False)
     src = dagger_common.project_source_directory(client)
-    base = dagger_common.arch_base_container(client)
+    base = dagger_common.arch_base_container(client, enable_nvidia=enable_nvidia)
 
     # Seed the pacman package cache into the container overlay, run the heavy
     # package install, then persist the cache.  We save again after post-install
     # so any additional packages downloaded there are also cached.
     seeded = dagger_common.seed_pacman_cache(base, client)
-    with_packages = dagger_common.install_packages(seeded, "vm")
+    vm_extras = {"linux-firmware", "qemu-guest-agent", "spice-vdagent"} if not include_vm_extras else None
+    with_packages = dagger_common.install_packages(seeded, "vm", exclude=vm_extras)
     with_packages = dagger_common.save_pacman_cache(with_packages, client)
 
     nvidia_flag = "1" if enable_nvidia else "0"
+    vm_extras_flag = "1" if include_vm_extras else "0"
     flatpaks_flag = "1" if defer_flatpaks else "0"
-    with_post = dagger_common.run_post_install(
+    stages = dagger_common.post_install_stage_names()
+    with_post = dagger_common.run_post_install_stages(
         with_packages,
         src,
-        "post-install.sh",
+        stages,
         {
             "REGICIDE_ENABLE_NVIDIA": nvidia_flag,
+            "REGICIDE_ENABLE_VM_EXTRAS": vm_extras_flag,
             "REGICIDE_DEFER_FLATPAKS": flatpaks_flag,
         },
     )
@@ -468,7 +473,7 @@ async def build_qcow2_locally(
     print(f"QCOW2 image complete: {output_path}")
 
 
-CHUNK_SIZE = "2G"
+CHUNK_SIZE = "2147483648"
 _CHUNK_RETRIES = 3
 
 
@@ -542,7 +547,7 @@ async def export_tarball_in_chunks(
             "sh",
             "-c",
             f"set -e; rm -rf {chunk_dir}; mkdir -p {chunk_dir}; "
-            f"split -b {CHUNK_SIZE} -a 4 -d "
+            f"split -b {CHUNK_SIZE} -a 4 "
             f"{shlex.quote(container_tar_path)} "
             f"{shlex.quote(f'{chunk_dir}/{stem}.chunk_')}",
         ]
@@ -646,6 +651,11 @@ async def main() -> None:
         help="Skip installing the NVIDIA open-source driver stack",
     )
     parser.add_argument(
+        "--no-vm-extras",
+        action="store_true",
+        help="Skip VM-only packages (linux-firmware, qemu-guest-agent, spice-vdagent)",
+    )
+    parser.add_argument(
         "--defer-flatpaks",
         action="store_true",
         default=True,
@@ -730,6 +740,7 @@ async def main() -> None:
                     client,
                     enable_nvidia=not args.no_nvidia,
                     defer_flatpaks=args.defer_flatpaks,
+                    include_vm_extras=not args.no_vm_extras,
                     profile=profile,
                 )
                 tarball = build_container.file("/var/tmp/regicide-arch.tar.xz")

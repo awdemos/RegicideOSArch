@@ -64,6 +64,19 @@ fi
 
 # 7. NVIDIA open drivers (when requested).
 REGICIDE_ENABLE_NVIDIA="${REGICIDE_ENABLE_NVIDIA:-1}"
+REGICIDE_ENABLE_VM_EXTRAS="${REGICIDE_ENABLE_VM_EXTRAS:-1}"
+if [[ "${REGICIDE_ENABLE_VM_EXTRAS}" == "1" ]]; then
+    if pacman -Q qemu-guest-agent >/dev/null 2>&1; then
+        pass "qemu-guest-agent installed"
+    else
+        error "qemu-guest-agent missing (VM extras enabled)"
+    fi
+    if pacman -Q spice-vdagent >/dev/null 2>&1; then
+        pass "spice-vdagent installed"
+    else
+        error "spice-vdagent missing (VM extras enabled)"
+    fi
+fi
 if [[ "${REGICIDE_ENABLE_NVIDIA}" == "1" ]]; then
     if ! pacman -Q nvidia-open-dkms &>/dev/null && ! pacman -Q nvidia-open &>/dev/null; then
         error "NVIDIA open driver package (nvidia-open-dkms or nvidia-open) is not installed"
