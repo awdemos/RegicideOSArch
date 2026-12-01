@@ -156,7 +156,7 @@ On 2026-11-22, no new performance measurements were produced. `docker info` coul
 
 The pipeline is a Python script using the Dagger SDK. It:
 
-1. Starts from the official `archlinux:base-devel` image.
+1. Starts from the official `archlinux:base` image, installing `base-devel` only when NVIDIA DKMS drivers are enabled.
 2. Initializes the pacman keyring and installs `archlinux-keyring` plus base/boot tooling.
 3. Installs a base Arch system with `pacman`.
 4. Installs the official COSMIC desktop group from the `extra` repository (`pacman -S cosmic`).

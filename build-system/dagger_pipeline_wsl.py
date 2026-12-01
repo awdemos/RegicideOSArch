@@ -29,7 +29,7 @@ async def build_wsl_rootfs(
     if profile is None:
         profile = performance.PerformanceProfile.from_environment(False)
     src = dagger_common.project_source_directory(client)
-    base = dagger_common.arch_base_container(client)
+    base = dagger_common.arch_base_container(client, enable_nvidia=False)
     with_packages = dagger_common.install_packages(base, "wsl")
 
     flatpaks_flag = "1" if defer_flatpaks else "0"

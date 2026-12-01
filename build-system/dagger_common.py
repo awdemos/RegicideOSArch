@@ -21,11 +21,14 @@ def cpu_count() -> int:
     return os.cpu_count() or 4
 
 
-def load_package_list(name: str) -> list[str]:
+def load_package_list(name: str, exclude: set[str] | None = None) -> list[str]:
     """Read a newline-separated package list, skipping blanks and comments."""
     path = Path(__file__).parent / "packages" / f"{name}.txt"
     with path.open("r", encoding="utf-8") as f:
-        return [line.strip() for line in f if line.strip() and not line.startswith("#")]
+        packages = [line.strip() for line in f if line.strip() and not line.startswith("#")]
+    if exclude:
+        packages = [p for p in packages if p not in exclude]
+    return packages
 
 
 def project_source_directory(client: dagger.Client) -> dagger.Directory:
@@ -167,22 +170,27 @@ def save_apk_cache(
     )
 
 
-def arch_base_container(client: dagger.Client) -> dagger.Container:
+def arch_base_container(client: dagger.Client, enable_nvidia: bool = True) -> dagger.Container:
     """Return an Arch Linux base container with pacman keyring and mirrors ready.
+
+    The rootfs builder starts from `archlinux:base` (small) and only installs
+    `base-devel` when NVIDIA DKMS drivers are enabled, which need a compiler
+    and headers. Other packages (post-install, flatpak, etc.) do not need a
+    toolchain and run fine on the slim base.
 
     The pacman package cache is *not* mounted here.  Callers should seed the
     cache before heavy package operations and save it afterwards so Dagger can
     cache the expensive execs.
     """
-    jobs = cpu_count()
+    jobs = performance.PerformanceProfile.from_environment().build_jobs
 
     base = (
         client.container()
-        .from_("archlinux:base-devel@sha256:9e9da3122b537ad94f22c8c6f89c1e3f253f3a1e22944364a061c75a041705da")
+        .from_("archlinux:base@sha256:9e9da3122b537ad94f22c8c6f89c1e3f253f3a1e22944364a061c75a041705da")
         .with_env_variable("MAKEFLAGS", f"-j{jobs}")
     )
 
-    return (
+    initialized = (
         base.with_exec([
             "bash", "-c",
             "sed -i 's/^#DisableSandbox/DisableSandbox/' /etc/pacman.conf || true; "
@@ -191,27 +199,53 @@ def arch_base_container(client: dagger.Client) -> dagger.Container:
         ])
         .with_exec(["pacman-key", "--init"])
         .with_exec(["pacman-key", "--populate", "archlinux"])
-        .with_exec(["pacman", "-Sy", "--noconfirm", "archlinux-keyring"])
         .with_exec([
             "bash", "-c",
-            "pacman -S --noconfirm reflector || true; "
-            "reflector --latest 20 --protocol https --sort rate --save /etc/pacman.d/mirrorlist || true; "
-            "sed -i 's/^#DisableDownloadTimeout/DisableDownloadTimeout/' /etc/pacman.conf || true; "
-            "grep -q '^DisableDownloadTimeout' /etc/pacman.conf || echo 'DisableDownloadTimeout' >> /etc/pacman.conf; "
-            "cat >> /etc/pacman.conf <<'EOF'\n"
-            "NoExtract = usr/share/doc/*\n"
-            "NoExtract = usr/share/man/*\n"
-            "NoExtract = usr/share/info/*\n"
-            "NoExtract = usr/share/help/*\n"
-            "NoExtract = usr/share/gtk-doc/html/*\n"
-            "EOF",
+            "set -e; success=0; "
+            "for i in 1 2 3 4 5; do "
+            "  echo \"Attempt $i: upgrading archlinux-keyring...\"; "
+            "  if pacman -Syu --noconfirm archlinux-keyring; then success=1; break; fi; "
+            "  echo \"Attempt $i failed; waiting 15s before retry...\"; sleep 15; "
+            "done; "
+            "if [[ $success -ne 1 ]]; then echo 'All archlinux-keyring upgrade attempts failed' >&2; exit 1; fi",
         ])
     )
 
+    if enable_nvidia:
+        initialized = initialized.with_exec([
+            "bash", "-c",
+            "set -e; success=0; "
+            "for i in 1 2 3 4 5; do "
+            "  echo \"Attempt $i: installing base-devel...\"; "
+            "  if pacman -S --noconfirm base-devel; then success=1; break; fi; "
+            "  echo \"Attempt $i failed; waiting 15s before retry...\"; sleep 15; "
+            "done; "
+            "if [[ $success -ne 1 ]]; then echo 'All base-devel install attempts failed' >&2; exit 1; fi",
+        ])
 
-def install_packages(container: dagger.Container, package_profile: str) -> dagger.Container:
+    return initialized.with_exec([
+        "bash", "-c",
+        "pacman -S --noconfirm reflector || true; "
+        "reflector --latest 20 --protocol https --sort rate --save /etc/pacman.d/mirrorlist || true; "
+        "sleep 5; "
+        "sed -i 's/^#DisableDownloadTimeout/DisableDownloadTimeout/' /etc/pacman.conf || true; "
+        "grep -q '^DisableDownloadTimeout' /etc/pacman.conf || echo 'DisableDownloadTimeout' >> /etc/pacman.conf; "
+        "cat >> /etc/pacman.conf <<'EOF'\n"
+        "NoExtract = usr/share/doc/*\n"
+        "NoExtract = usr/share/man/*\n"
+        "NoExtract = usr/share/info/*\n"
+        "NoExtract = usr/share/help/*\n"
+        "NoExtract = usr/share/gtk-doc/html/*\n"
+        "EOF",
+    ])
+
+def install_packages(
+    container: dagger.Container,
+    package_profile: str,
+    exclude: set[str] | None = None,
+) -> dagger.Container:
     """Install packages from a named package list with retry logic."""
-    packages = load_package_list(package_profile)
+    packages = load_package_list(package_profile, exclude=exclude)
     package_list = " ".join(packages)
     return container.with_exec(
         [
@@ -248,6 +282,45 @@ def run_post_install(
             ]
         )
     )
+
+
+def run_post_install_stages(
+    container: dagger.Container,
+    src: dagger.Directory,
+    stages: list[str],
+    env: dict[str, str],
+) -> dagger.Container:
+    """Run each numbered post-install stage as its own Dagger-cacheable step.
+
+    Each stage becomes a separate `with_exec`, so a re-run after a failure
+    resumes from the first stage whose Dagger cache key misses instead of
+    re-running the whole orchestrator.
+    """
+    env_list = " ".join(f'{k}={v}' for k, v in env.items())
+    container = (
+        container.with_directory("/src", src)
+        .with_exec(["cp", "-r", "/src/build-system/arch", "/tmp/regicide-arch-build"])
+    )
+    for stage in stages:
+        container = container.with_exec(
+            [
+                "bash", "-c",
+                f"{env_list} POST_INSTALL_STAGE={stage} SRC_DIR=/src "
+                "bash /tmp/regicide-arch-build/post-install.sh",
+            ]
+        )
+    return container
+
+
+def post_install_stage_names() -> list[str]:
+    """Return the sorted stage filenames from post-install.d.
+
+    Reads the host checkout (the pipeline owns the path); the directory
+    contents are stable for the lifetime of a single dagger run.
+    """
+    repo_root = Path(__file__).resolve().parent.parent
+    stage_dir = repo_root / "build-system" / "arch" / "post-install.d"
+    return [p.name for p in sorted(stage_dir.iterdir()) if p.suffix == ".sh" and p.is_file()]
 
 
 def create_rootfs_tarball(
