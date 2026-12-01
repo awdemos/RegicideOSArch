@@ -188,18 +188,15 @@ async def build_arch_cosmic_arm64(
         with_rootfs, client, cache_name="regicide-arch-arm64-pacman"
     )
 
-    with_post = (
-        with_rootfs
-        .with_directory("/src", src)
-        .with_exec(["cp", "-r", "/src/build-system/arch", "/tmp/regicide-arch-build"])
-        .with_exec(
-            [
-                "bash", "-c",
-                "REGICIDE_ENABLE_NVIDIA=1 "
-                f"REGICIDE_DEFER_FLATPAKS={flatpaks_flag} "
-                "SRC_DIR=/src bash /tmp/regicide-arch-build/post-install.sh",
-            ]
-        )
+    stages = dagger_common.post_install_stage_names()
+    with_post = dagger_common.run_post_install_stages(
+        with_rootfs,
+        src,
+        stages,
+        {
+            "REGICIDE_ENABLE_NVIDIA": "1",
+            "REGICIDE_DEFER_FLATPAKS": flatpaks_flag,
+        },
     )
     with_post = dagger_common.save_pacman_cache(
         with_post, client, cache_name="regicide-arch-arm64-pacman"
