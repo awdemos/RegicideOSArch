@@ -6,7 +6,7 @@ Arch Linux spin of RegicideOS. COSMIC Desktop. AI-native experiments.
 
 Converge and conquer, on Arch.
 
-STATUS: Development. The Dagger pipeline builds an Arch-based rootfs, SquashFS live image, and bootable QCOW2 VM image. COSMIC reaches the greeter, the `regicide` user logs in, and Podman, Distrobox, Rio, and NVIDIA open drivers are pre-installed. The ARM64 build is tested on NVIDIA Spark. This is a side project. Gentoo-based [RegicideOS](https://github.com/awdemos/RegicideOS) is primary. See [STATUS.md](STATUS.md).
+STATUS: Development. The Dagger pipeline builds an Arch-based rootfs, SquashFS live image, and bootable QCOW2 VM image. COSMIC reaches the greeter, the `regicide` user logs in, and Podman, Distrobox, and NVIDIA open drivers are pre-installed. The ARM64 build is tested on NVIDIA Spark. This is a side project. Gentoo-based [RegicideOS](https://github.com/awdemos/RegicideOS) is primary. See [STATUS.md](STATUS.md).
 
 RELEASE: [RegicideOS v0.0.1](https://github.com/awdemos/RegicideOS/releases/tag/v0.0.1) includes a prebuilt `regicide-arch.iso` live ISO in split chunks with SHA256 checksums.
 
@@ -77,11 +77,11 @@ DAGGER_PROGRESS=plain dagger run python build-system/dagger_pipeline.py --qcow2
 ```
 
 Outputs:
-- `build-system/arch/output/regicide-arch.tar.xz`: compressed rootfs
-- `build-system/arch/output/regicide-arch.img`: live SquashFS payload
-- `build-system/arch/output/regicide-arch.qcow2`: bootable VM disk
+- `build-system/arch/output/regicide-arch.tar.xz`: compressed rootfs. Built unconditionally and consumed by the host-side QCOW2 builders (`--qcow2` / `--encrypt`), which unpack it to format a disk image. It is not the artifact used for live boots.
+- `build-system/arch/output/regicide-arch.img`: live SquashFS payload, built in-engine from the extracted tarball and exported chunked. This is what a live boot mounts.
+- `build-system/arch/output/regicide-arch.qcow2`: bootable VM disk (only with `--qcow2` or `--encrypt`).
 
-SAFETY: `regicide-arch.img` is not a bootable USB image. It is the live SquashFS payload. Use the ISO for USB and bare metal.
+SAFETY: `regicide-arch.img` is not a bootable USB image. It is the live SquashFS payload. Use the ISO for USB and bare metal. Use `regicide-arch.tar.xz` only as input to the host QCOW2 builders, not for live boots.
 
 PREBUILT LIVE ISO
 
@@ -360,7 +360,7 @@ sudo regicide-update sync
 sudo regicide-update upgrade
 
 # Install or remove packages
-sudo regicide-update install rio firefox
+sudo regicide-update install firefox
 sudo regicide-update remove firefox
 ```
 
@@ -464,7 +464,6 @@ BOOT THE GENERATED QCOW2
 - [x] COSMIC Desktop integration
 - [x] NVIDIA open-source driver installation
 - [x] podman + distrobox container tooling
-- [x] Rio terminal Flatpak with Wayland launch fix
 - [x] SSH and sudo enabled for default user
 - [ ] Bootable ISO / bare-metal installer
 - [ ] Rust replacements of core utilities
