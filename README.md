@@ -168,7 +168,8 @@ BUILD OPTIONS
 
 | Flag | Purpose |
 |------|---------|
-| `--no-nvidia` | Skip the NVIDIA open-source driver stack (useful for CPU-only VMs or ISO prep). |
+| `--no-nvidia` | Skip the NVIDIA open-source driver stack (useful for CPU-only VMs or ISO prep). Also skips `base-devel` in the build container. |
+| `--no-vm-extras` | Skip VM-only packages (`linux-firmware`, `qemu-guest-agent`, `spice-vdagent`) and their services. |
 | `--no-defer-flatpaks` | Install all Flatpak apps during the image build instead of on first boot. |
 | `--qcow2-size SIZE` | Set the output disk size, e.g. `30G` (default: `20G`). |
 | `--qcow2-output PATH` | Set a custom output path for the QCOW2 image. |
