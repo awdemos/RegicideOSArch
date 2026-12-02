@@ -52,6 +52,13 @@ def project_source_directory(client: dagger.Client) -> dagger.Directory:
             ".serena/",
             ".env",
             ".env.*",
+            ".venv/",
+            ".pytest_cache/",
+            ".worktrees/",
+            "__pycache__/",
+            "*.egg-info/",
+            "logs/",
+            "tmp-guestfish/",
         ],
     )
 
