@@ -191,6 +191,7 @@ async def build_arch_cosmic_arm64(
     stages = dagger_common.post_install_stage_names()
     with_post = dagger_common.run_post_install_stages(
         with_rootfs,
+        client,
         src,
         stages,
         {
