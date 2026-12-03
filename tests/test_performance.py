@@ -36,6 +36,9 @@ class RecordingContainer:
     def with_file(self, path, source):
         return self
 
+    def with_new_file(self, path, content, **kwargs):
+        return self
+
     def with_env_variable(self, name, value):
         self.environment[name] = value
         return self
@@ -67,6 +70,9 @@ class RecordingClient:
         return self
 
     def directory(self, path, exclude=None):
+        return object()
+
+    def file(self, path):
         return object()
 
 

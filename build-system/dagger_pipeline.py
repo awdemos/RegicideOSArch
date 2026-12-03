@@ -184,6 +184,7 @@ async def build_arch_cosmic(
     stages = dagger_common.post_install_stage_names()
     with_post = dagger_common.run_post_install_stages(
         with_packages,
+        client,
         src,
         stages,
         {
@@ -194,8 +195,9 @@ async def build_arch_cosmic(
     )
     with_post = dagger_common.save_pacman_cache(with_post, client)
 
-    # post-install.d/99-finalize.sh already runs mkinitcpio -P; the encrypted
-    # image builder also runs it inside the chroot. Do not regenerate it here.
+    # mkinitcpio is run by the pacman hook during the linux/initramfs install
+    # (and again inside the encrypted image builder's chroot).  Do not
+    # regenerate it here.
 
     # Compress the intermediate tarball with xz because the downstream QCOW2
     # builders consume the .tar.xz format directly. Extreme builds favor speed.
@@ -836,6 +838,29 @@ async def main() -> None:
     if args.qcow2 or args.encrypt:
         metrics.record_artifact("qcow2", qcow2_output)
     metrics.write()
+    # The pipeline runs under sudo via the NOPASSWD wrapper, so artifacts and
+    # metrics are root-owned.  Normalize ownership/mode so the unprivileged
+    # user can read them (the wrapper itself cannot chown without sudo).
+    for artifact in out_dir.iterdir():
+        try:
+            os.chmod(artifact, 0o644 if artifact.is_file() else 0o755)
+        except OSError:
+            pass
+    try:
+        import pwd, grp
+        try:
+            uid = pwd.getpwnam("a").pw_uid
+            gid = grp.getgrnam("a").gr_gid
+        except KeyError:
+            uid = gid = None
+        if uid is not None:
+            for artifact in [out_dir] + list(out_dir.iterdir()):
+                try:
+                    os.chown(artifact, uid=uid, gid=gid)
+                except OSError:
+                    pass
+    except ImportError:
+        pass
     print(f"Build metrics: {out_dir / performance.METRICS_FILENAMES['x86_64']}")
 
 
