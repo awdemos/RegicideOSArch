@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Shared helpers for RegicideOSArch Dagger pipelines."""
 
+import hashlib
 import os
 import shlex
 from pathlib import Path
@@ -291,8 +292,28 @@ def run_post_install(
     )
 
 
+def _stage_repo_inputs(stage: str) -> list[tuple[str, str]]:
+    """Return (host path, mount path) pairs of repo assets a stage needs.
+
+    Directories are mounted as directories; files are mounted as files.
+    Stages that read repo-owned assets must mount only those inputs instead
+    of the whole project tree, so an unrelated README/docs edit does not
+    invalidate every stage's cache.
+    """
+    return {
+        "25-regicide-update.sh": [
+            ("src", "/src/src"),
+            ("pyproject.toml", "/src/pyproject.toml"),
+            ("data/regicide-rollback-apply.service", "/src/data/regicide-rollback-apply.service"),
+            ("build-system/arch/seed-overlays.sh", "/src/build-system/arch/seed-overlays.sh"),
+        ],
+        "56-ai-workforce.sh": [("ai-workforce", "/src/ai-workforce")],
+    }.get(stage, [])
+
+
 def run_post_install_stages(
     container: dagger.Container,
+    client: dagger.Client,
     src: dagger.Directory,
     stages: list[str],
     env: dict[str, str],
@@ -302,20 +323,39 @@ def run_post_install_stages(
     Each stage becomes a separate `with_exec`, so a re-run after a failure
     resumes from the first stage whose Dagger cache key misses instead of
     re-running the whole orchestrator.
+
+    Each stage script is embedded via `with_new_file`, so its cache key tracks
+    its content without depending on unrelated tree files. Stages that read
+    repo-owned assets mount only those inputs.
     """
     env_list = " ".join(f'{k}={v}' for k, v in env.items())
-    container = (
-        container.with_directory("/src", src)
-        .with_exec(["cp", "-r", "/src/build-system/arch", "/tmp/regicide-arch-build"])
-    )
+    stage_dir = Path(__file__).resolve().parent / "arch" / "post-install.d"
+    repo_root = Path(__file__).resolve().parent.parent
     for stage in stages:
-        container = container.with_exec(
+        stage_file = stage_dir / stage
+        if not stage_file.exists():
+            raise FileNotFoundError(f"post-install stage not found: {stage_file}")
+        stage_content = stage_file.read_text(encoding="utf-8")
+        stage_container = container.with_new_file(
+            f"/tmp/stages/{stage}", stage_content, permissions=0o755
+        )
+        for host_rel, mount_path in _stage_repo_inputs(stage):
+            host_path = repo_root / host_rel
+            if host_path.is_dir():
+                stage_container = stage_container.with_directory(
+                    mount_path, client.host().directory(str(host_path))
+                )
+            else:
+                stage_container = stage_container.with_file(
+                    mount_path, client.host().file(str(host_path))
+                )
+        stage_container = stage_container.with_exec(
             [
                 "bash", "-c",
-                f"{env_list} POST_INSTALL_STAGE={stage} SRC_DIR=/src "
-                "bash /tmp/regicide-arch-build/post-install.sh",
+                f"{env_list} SRC_DIR=/src bash /tmp/stages/{stage}",
             ]
         )
+        container = stage_container
     return container
 
 
