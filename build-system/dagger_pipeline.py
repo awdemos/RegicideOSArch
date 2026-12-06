@@ -831,6 +831,21 @@ async def main() -> None:
                     check=True,
                 )
 
+    if tarball_path is not None:
+        print("Running supply-chain release engine (CycloneDX 1.5 + provenance + offline verify)...")
+        supply_env = {
+            **os.environ,
+            "REGICIDE_TARBALL": str(tarball_path),
+            "REGICIDE_IMAGE": str(squashfs_path),
+            "REGICIDE_ARCH": "amd64",
+        }
+        with metrics.stage("supply-chain"):
+            subprocess.run(
+                ["./build-system/arch/stage7b-supply-chain.sh"],
+                check=True,
+                env=supply_env,
+            )
+
     metrics.record_artifact("rootfs_tarball", tarball_path)
     metrics.record_artifact("squashfs", squashfs_path)
     if args.iso:
