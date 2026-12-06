@@ -10,6 +10,7 @@ dev = [
     "pytest>=8",
     "dagger-io>=0.19",
     "toml>=0.10",
+    "hypothesis>=6.170.29",
 ]
 
 [project.scripts]
