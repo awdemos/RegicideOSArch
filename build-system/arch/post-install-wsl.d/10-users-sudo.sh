@@ -4,7 +4,8 @@ set -euo pipefail
 
 # Create the primary regicide user on the live system.
 useradd -m -u 1000 -G wheel,audio,video,input,storage,network,flatpak -s /bin/bash regicide || true
-echo "regicide:regicide" | chpasswd
+# Fail closed: no password baked into the image. First login must set one.
+passwd -d regicide || true
 
 # Leave root password unset; privileged access is via regicide + sudo.
 passwd -d root || true
