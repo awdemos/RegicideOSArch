@@ -3,7 +3,7 @@
 
 Usage:
     python3 supply-chain/cyclonedx.py --pkgdb <path-to-/var/lib/pacman/local> \
-        --name RegicideOSArch --version 0.0.2 --output cyclonedx.json
+        --name RegicideOSArch --output cyclonedx.json
 
 Reads each package dir name (name-version-arch) and writes a CycloneDX 1.5
 document. Metadata-level: no file enumeration.
@@ -39,6 +39,16 @@ def iter_packages(pkgdb: Path):
         name, version, arch = split_name_version_arch(pkg_dir.name)
         entries.append({"name": name, "version": version, "arch": arch, "dir": pkg_dir.name})
     return entries
+
+
+def resolve_version(repo_root: Path) -> str | None:
+    try:
+        import tomllib
+        data = tomllib.load(open(repo_root / "pyproject.toml", "rb"))
+        v = data.get("project", {}).get("version")
+        return v or None
+    except Exception:
+        return None
 
 
 def build_document(pkgdb: Path, name: str, version: str, timestamp=None) -> dict:
@@ -79,7 +89,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Generate CycloneDX 1.5 JSON from an Arch pacman database")
     ap.add_argument("--pkgdb", required=True, type=Path)
     ap.add_argument("--name", default="RegicideOSArch")
-    ap.add_argument("--version", default="0.0.2")
+    ap.add_argument("--version", default=None)
     ap.add_argument("--output", required=True, type=Path)
     ap.add_argument("--fixed-timestamp", default=None)
     args = ap.parse_args(argv)
@@ -87,6 +97,11 @@ def main(argv=None) -> int:
     if not args.pkgdb.is_dir():
         print(f"ERROR: pkgdb not found: {args.pkgdb}", file=sys.stderr)
         return 2
+    if not args.version:
+        args.version = resolve_version(Path(__file__).resolve().parent.parent)
+        if not args.version:
+            print("ERROR: no --version given and pyproject.toml version not found", file=sys.stderr)
+            return 2
 
     doc = build_document(args.pkgdb, args.name, args.version, args.fixed_timestamp)
     args.output.parent.mkdir(parents=True, exist_ok=True)

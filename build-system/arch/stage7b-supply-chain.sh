@@ -31,7 +31,7 @@ fi
 python3 "${REPO_ROOT}/supply-chain/cyclonedx.py" \
     --pkgdb "${PKGDB_DIR}/var/lib/pacman/local" \
     --name "regicide-arch" \
-    --version "0.0.2" \
+    --version "$(python3 -c "import tomllib; print(tomllib.load(open('${REPO_ROOT}/pyproject.toml','rb'))['project']['version'])")" \
     --output "${OUTPUT_DIR}/sbom.cyclonedx.json"
 
 python3 "${REPO_ROOT}/supply-chain/provenance.py" \
@@ -39,12 +39,29 @@ python3 "${REPO_ROOT}/supply-chain/provenance.py" \
     --arch "${REGICIDE_ARCH:-amd64}" \
     --output "${OUTPUT_DIR}/provenance.json"
 
-EXPECTED_SHA256="$(sha256sum "${IMAGE}" | cut -d' ' -f1)"
+# Digest verification runs ONLY against an external pin (env or .sha256
+# sidecar authored by a release process). Self-attesting against a freshly
+# computed hash of the same artifact proves nothing.
+EXPECTED_SHA256="${REGICIDE_EXPECTED_SHA256:-}"
+SHA256_ARG=()
+if [[ -z "${EXPECTED_SHA256}" && -f "${IMAGE}.sha256" ]]; then
+    EXPECTED_SHA256="$(cut -d' ' -f1 "${IMAGE}.sha256")"
+fi
+if [[ -n "${EXPECTED_SHA256}" ]]; then
+    SHA256_ARG=(--sha256 "${EXPECTED_SHA256}")
+    echo "Digest pin present: external (sidecar or env) — verifying"
+else
+    SHA256_ARG=(--skip-digest)
+    echo "Digest pin absent: SBOM + provenance checks run; artifact digest is self-attested only."
+fi
 
 python3 "${REPO_ROOT}/supply-chain/verify_release.py" \
     --image "${IMAGE}" \
-    --sha256 "${EXPECTED_SHA256}" \
+    "${SHA256_ARG[@]}" \
     --provenance "${OUTPUT_DIR}/provenance.json" \
-    --sbom "${OUTPUT_DIR}/sbom.cyclonedx.json"
+    --sbom "${OUTPUT_DIR}/sbom.cyclonedx.json" || {
+        echo "Stage 7b (arch): verification failed (fail-closed)" >&2
+        exit 1
+    }
 
-echo "Stage 7b (arch): supply-chain release bundle verified offline"
+echo "Stage 7b (arch): supply-chain release bundle generated"
