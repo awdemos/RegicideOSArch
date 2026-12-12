@@ -1,0 +1,46 @@
+# Headless UltraWork workspace container (Alpine base).
+# Leaner sibling of Dockerfile (archlinux:base): same headless workspace shape,
+# smaller image, musl libc. Not the full VM OS.
+#
+# Alpine has no `cosmic` package, so this is headless-only by design.
+# Alpine has no `useradd`; use BusyBox adduser.
+
+FROM alpine:latest@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6eec434943f8b
+
+ENV LC_ALL=C.UTF-8
+ENV LANG=C.UTF-8
+
+# Install workspace packages. bash is required for the init supervisor script.
+RUN apk add --no-cache \
+      bash \
+      openssh \
+      git \
+      tmux \
+      nodejs \
+      npm \
+      podman \
+      distrobox \
+      sudo \
+      curl \
+      ca-certificates \
+      util-linux
+
+# Pin and install opencode-ai globally so the agent is available system-wide.
+RUN npm install -g --allow-scripts=opencode-ai opencode-ai@1.19.6 || true
+
+# Create the unprivileged workspace user and wire sudo for container tooling.
+RUN adduser -D -u 1000 -s /bin/bash uwuser && \
+    echo 'uwuser ALL=(ALL) NOPASSWD: /usr/bin/podman, /usr/bin/distrobox' \
+      > /etc/sudoers.d/uwuser && \
+    mkdir -p /opt/ultrawork/sbin /opt/ultrawork/etc /opt/ultrawork/var \
+             /data/etc/ssh && \
+    touch /opt/ultrawork/.built
+
+# Copy the PID 1 init script.
+COPY build-system/arch/container/init /opt/ultrawork/sbin/init
+RUN chmod +x /opt/ultrawork/sbin/init
+
+VOLUME ["/data"]
+EXPOSE 22 8080
+
+ENTRYPOINT ["/opt/ultrawork/sbin/init"]

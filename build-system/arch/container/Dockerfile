@@ -11,9 +11,12 @@ ENV LANG=C.UTF-8
 COPY build-system/packages /tmp/regicide-packages
 
 # Initialize pacman keyring and install workspace packages.
+# Full upgrade (-Syu) first: the pinned base snapshot is older than the live
+# repo, so a sync-only (-Sy) install hits an openssl/libcrypto dependency
+# conflict against the base's systemd/pacman.
 RUN pacman-key --init && \
     pacman-key --populate archlinux && \
-    pacman -Sy --noconfirm archlinux-keyring && \
+    pacman -Syu --noconfirm archlinux-keyring && \
     pacman -S --needed --noconfirm \
       base \
       base-devel \
