@@ -20,9 +20,13 @@ mkdir -p /.recovery/etc /.recovery/home/recovery
 cp /etc/passwd /.recovery/etc/passwd
 cp /etc/shadow /.recovery/etc/shadow
 
-# Recovery account for maintenance access.
+# Recovery account for maintenance access. The password is generated at
+# build time (no committed hash) and printed to the build log exactly once.
+RECOVERY_PASSWORD="$(openssl rand -base64 18)"
+RECOVERY_HASH="$(openssl passwd -6 "${RECOVERY_PASSWORD}")"
 echo "recovery:x:1001:1001::/home/recovery:/bin/bash" >> /.recovery/etc/passwd
-echo 'recovery:$6$ovJXS/P4rKaURNaD$IUmaP2JW5uiJgrFVr31bEMb6kEF.ARL.x23m.qvyJ3.oRRbJ1qQ/pU5R2VocEzunYqSGF/YvLFGqF5gn0BQY90:19574::::::' >> /.recovery/etc/shadow
+echo "recovery:${RECOVERY_HASH}:19574::::::" >> /.recovery/etc/shadow
+echo "NOTE: recovery account password (shown once — record it now): ${RECOVERY_PASSWORD}"
 
 sed 's/wheel:x:10:root/wheel:x:10:root,regicide,recovery/' /etc/group > /.recovery/etc/group
 echo "recovery:x:1001:" >> /.recovery/etc/group
