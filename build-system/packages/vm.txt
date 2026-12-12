@@ -22,3 +22,4 @@ qemu-guest-agent
 spice-vdagent
 lvm2
 thin-provisioning-tools
+archinstall
