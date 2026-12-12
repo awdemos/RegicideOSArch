@@ -328,6 +328,16 @@ def run_post_install_stages(
     its content without depending on unrelated tree files. Stages that read
     repo-owned assets mount only those inputs.
     """
+    # regicideDB is toggled individually so toggling it never invalidates the
+    # cache of the other post-install stages. It mounts a prebuilt binary dir
+    # (amd64 only) when REGICIDE_INCLUDE_REGICIDEDB=1 and REGICIDEDB_BIN_DIR
+    # is set; otherwise the stage self-skips with a loud warning.
+    regidicedb_include = env.pop(
+        "REGICIDE_INCLUDE_REGICIDEDB", os.environ.get("REGICIDE_INCLUDE_REGICIDEDB", "1")
+    )
+    regidicedb_bin_dir = env.pop(
+        "REGICIDEDB_BIN_DIR", os.environ.get("REGICIDEDB_BIN_DIR", "")
+    )
     env_list = " ".join(f'{k}={v}' for k, v in env.items())
     stage_dir = Path(__file__).resolve().parent / "arch" / "post-install.d"
     repo_root = Path(__file__).resolve().parent.parent
@@ -339,6 +349,18 @@ def run_post_install_stages(
         stage_container = container.with_new_file(
             f"/tmp/stages/{stage}", stage_content, permissions=0o755
         )
+        stage_env = env_list
+        if stage == "26-regicidedb.sh":
+            stage_env = f"{env_list} REGICIDE_INCLUDE_REGICIDEDB={regidicedb_include}"
+            if regidicedb_include == "1" and regidicedb_bin_dir:
+                stage_container = stage_container.with_directory(
+                    "/opt/regicidedb-bin", client.host().directory(regidicedb_bin_dir)
+                )
+                stage_env = (
+                    f"{stage_env} REGICIDEDB_BIN_DIR=/opt/regicidedb-bin"
+                )
+            else:
+                stage_env = f"{stage_env} REGICIDEDB_BIN_DIR="
         for host_rel, mount_path in _stage_repo_inputs(stage):
             host_path = repo_root / host_rel
             if host_path.is_dir():
@@ -352,7 +374,7 @@ def run_post_install_stages(
         stage_container = stage_container.with_exec(
             [
                 "bash", "-c",
-                f"{env_list} SRC_DIR=/src bash /tmp/stages/{stage}",
+                f"{stage_env} SRC_DIR=/src bash /tmp/stages/{stage}",
             ]
         )
         container = stage_container
