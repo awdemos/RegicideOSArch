@@ -406,6 +406,10 @@ def test_x86_main_registers_all_stages_and_artifacts(tmp_path, capsys):
         mock.patch.object(dagger_pipeline.dagger, "Connection", return_value=connection),
         mock.patch.object(dagger_pipeline, "_check_container_runtime"),
         mock.patch.object(dagger_pipeline, "_stop_dagger_engine"),
+        # Stub the supply-chain release engine: it shells out to
+        # stage7b-supply-chain.sh, which needs real artifacts/tooling that
+        # are absent in a unit-test run.
+        mock.patch.object(dagger_pipeline.subprocess, "run"),
         mock.patch.object(dagger_pipeline, "build_arch_cosmic", build_rootfs),
         mock.patch.object(dagger_pipeline, "build_iso", build_iso),
         mock.patch.object(dagger_pipeline, "build_live_iso", build_live_iso),
@@ -421,7 +425,7 @@ def test_x86_main_registers_all_stages_and_artifacts(tmp_path, capsys):
     assert payload["profile"] == "extreme"
     assert payload["build_jobs"] == 16
     assert payload["export_jobs"] == 4
-    assert payload["stages_seconds"].keys() == {"rootfs", "squashfs", "iso", "qcow2"}
+    assert payload["stages_seconds"].keys() == {"rootfs", "squashfs", "iso", "qcow2", "supply-chain"}
     assert payload["artifacts_bytes"] == {
         "rootfs_tarball": 6,
         "squashfs": 8,
