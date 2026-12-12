@@ -36,3 +36,4 @@ tmp-guestfish/
 session-*.md
 *.egg-info/
 *.ext4
+.desloppify/
