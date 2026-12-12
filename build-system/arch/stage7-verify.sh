@@ -62,7 +62,7 @@ if [[ "$(id -u)" -ne 0 ]]; then
     UNPRIVILEGED=1
     OWNER_DUMP="$(mktemp -p /var/tmp -t regicide-arch-owners-XXXXXX)"
     trap 'rm -f "${OWNER_DUMP}"' EXIT
-    tar -tvf "${TARBALL}" | awk 'NF>=2 {print $0}' > "${OWNER_DUMP}"
+    tar --numeric-owner -tvf "${TARBALL}" | awk 'NF>=2 {print $0}' > "${OWNER_DUMP}"
 fi
 
 rec_owner() {
@@ -146,7 +146,7 @@ fi
 
 # 8. mkinitcpio LUKS hooks present when cryptsetup is installed.
 if [[ -x "${ROOTS_DIR}/usr/bin/cryptsetup" ]]; then
-    if [[ -f "${ROOTS_DIR}/etc/mkinitcpio.conf" ]] && grep -qE '^(HOOKS=.*\b(sd-encrypt|encrypt)\b|HOOKS=.*\bkeyboard\b)' "${ROOTS_DIR}/etc/mkinitcpio.conf"; then
+    if [[ -f "${ROOTS_DIR}/etc/mkinitcpio.conf" ]] && grep -qE '^HOOKS=.*\b(sd-)?encrypt\b' "${ROOTS_DIR}/etc/mkinitcpio.conf"; then
         pass "mkinitcpio LUKS hooks present"
     else
         error "mkinitcpio LUKS hooks missing"
