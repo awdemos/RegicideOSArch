@@ -67,3 +67,17 @@ def test_overlay_mount_units_are_verified_at_vm_stage():
     assert "for unit in etc.mount var.mount usr.mount" not in stage7
     for unit in ("etc.mount", "var.mount", "usr.mount"):
         assert f'systemctl is-enabled {unit}' in stage8
+
+
+def test_regicidedb_stage_is_optional_and_loud():
+    source = (POST_INSTALL / "26-regicidedb.sh").read_text()
+    assert "REGICIDE_INCLUDE_REGICIDEDB" in source
+    assert "REGICIDEDB_BIN_DIR" in source
+    assert "regidicedb-server" in source
+    assert "regidicedb.service" in source
+
+
+def test_regicidedb_stage_never_ships_credentials():
+    source = (POST_INSTALL / "26-regicidedb.sh").read_text()
+    assert "REGICIDEDB_ADMIN_TOKEN=" not in source
+    assert "REGICIDEDB_ADMIN_TOKEN=sk" not in source
