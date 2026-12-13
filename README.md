@@ -166,17 +166,25 @@ Connect any VNC client to `localhost:5900` and log in as `regicide` / `regicide`
 
 INSTALL TO DISK FROM THE LIVE ISO
 
-Logging into the live session opens the guided installer automatically: an XDG autostart entry (`/etc/xdg/autostart/regicide-installer.desktop`) launches `/usr/local/bin/regicide-installer`, which runs `xterm -hold -e sudo archinstall` — [archinstall](https://github.com/archlinux/archinstall), the official Arch guided installer, in a terminal that stays open on crash. (cosmic-term cannot exec arbitrary commands in this image — its `-e` segfaults — so xterm under XWayland is used.) The wrapper only fires on live media — it checks that the root filesystem is squashfs/overlay/ramfs — so it does not pop up on an installed system.
+Logging into the live session opens the guided installer automatically: an XDG autostart entry (`/etc/xdg/autostart/regicide-installer.desktop`) launches `/usr/local/bin/regicide-installer`, which runs `sudo /usr/local/bin/regicide-install` in an xterm that stays open on crash. (cosmic-term cannot exec arbitrary commands in this image — its `-e` segfaults — so xterm under XWayland is used.) The launcher only fires on live media — it checks that the root filesystem is squashfs/overlay/ramfs — so it does not pop up on an installed system.
+
+The installer offers two paths:
+
+1. **Install RegicideOSArch to disk (default, recommended)** — replays the full live image onto the target disk: GPT layout EFI (512M, vfat) + ROOTS (12G, btrfs `/`) + OVERLAY (4G, btrfs, overlayfs uppers for `/etc`, `/var`, `/usr`) + HOME (rest, btrfs, subvol `home` seeded from the image). Identical layout to the QEMU disk images built by `build-qemu-image.sh`, including GRUB (`--removable`, UEFI), regenerated initramfs, fstab, overlay mount units, fresh machine-id, and your chosen root/regicide passwords (empty = account locked). The rootfs comes from `live/rootfs.img` on the ISO — **no network needed**. Destructive: it requires you to type the target disk name to confirm, and refuses the live medium. UEFI only.
+2. **archinstall** — the stock [Arch guided installer](https://github.com/archlinux/archinstall). Produces a plain Arch system, *not* RegicideOSArch (no services/Flatpaks/COSMIC idle config/NVIDIA tuning). For comparison or recovery only.
 
 If you closed the installer window, relaunch it manually:
 
 ```bash
-xterm -hold -e sudo archinstall
+sudo /usr/local/bin/regicide-install
 ```
 
-archinstall runs as `regicide` via passwordless sudo (wheel NOPASSWD on live media), so it can install without a root password.
+Unattended/testing mode (also used by the CI install test):
 
-NOTE: archinstall produces a stock guided Arch installation. It does not reproduce RegicideOSArch's full post-install tuning (services, Flatpaks, COSMIC idle config, NVIDIA stack). A dedicated installer that replays the full image layout is future work.
+```bash
+sudo env REGICIDE_INSTALL_AUTO="disk=vda;rootpw=***;userpw=***;hostname=regicideos;confirm=YES" \
+    /usr/local/bin/regicide-install
+```
 
 BUILD OPTIONS
 
@@ -479,7 +487,8 @@ BOOT THE GENERATED QCOW2
 - [x] NVIDIA open-source driver installation
 - [x] podman + distrobox container tooling
 - [x] SSH and sudo enabled for default user
-- [x] Bootable ISO with guided installer (archinstall, autostart at login)
+- [x] Bootable ISO with guided installer (autostart at login)
+- [x] Dedicated disk installer replaying the full image (btrfs ROOTS/OVERLAY/HOME, GRUB, no network)
 - [ ] Rust replacements of core utilities
 - [ ] AI-native system agents
 - [ ] Merge learnings back into main RegicideOS (Gentoo)
