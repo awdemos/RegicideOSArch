@@ -162,6 +162,7 @@ async def build_arch_cosmic(
     defer_flatpaks: bool = True,
     include_vm_extras: bool = True,
     profile: performance.PerformanceProfile | None = None,
+    desktop: str = "cosmic",
 ) -> dagger.Container:
     """Build RegicideOSArch COSMIC rootfs in an Arch Linux container."""
 
@@ -175,7 +176,8 @@ async def build_arch_cosmic(
     # so any additional packages downloaded there are also cached.
     seeded = dagger_common.seed_pacman_cache(base, client)
     vm_extras = {"linux-firmware", "qemu-guest-agent", "spice-vdagent"} if not include_vm_extras else None
-    with_packages = dagger_common.install_packages(seeded, "vm", exclude=vm_extras)
+    package_profile = "vm" if desktop == "cosmic" else f"vm-{desktop}"
+    with_packages = dagger_common.install_packages(seeded, package_profile, exclude=vm_extras)
     with_packages = dagger_common.save_pacman_cache(with_packages, client)
 
     nvidia_flag = "1" if enable_nvidia else "0"
@@ -191,6 +193,7 @@ async def build_arch_cosmic(
             "REGICIDE_ENABLE_NVIDIA": nvidia_flag,
             "REGICIDE_ENABLE_VM_EXTRAS": vm_extras_flag,
             "REGICIDE_DEFER_FLATPAKS": flatpaks_flag,
+            "REGICIDE_DESKTOP": desktop,
         },
     )
     with_post = dagger_common.save_pacman_cache(with_post, client)
@@ -612,6 +615,12 @@ async def main() -> None:
         help="Use plain Dagger progress output (useful for logs and CI)",
     )
     parser.add_argument(
+        "--desktop",
+        choices=["cosmic", "xfce"],
+        default="cosmic",
+        help="Desktop environment to install (default: cosmic)",
+    )
+    parser.add_argument(
         "--encrypt",
         action="store_true",
         help="Also build an encrypted QCOW2 disk image; auto-generate a passphrase if no secret source is provided",
@@ -725,11 +734,13 @@ async def main() -> None:
 
     project_root = Path(__file__).resolve().parent.parent
     out_dir = project_root / "build-system" / "arch" / "output"
+    # Non-default desktops get suffixed artifacts so builds don't collide.
+    sfx = "" if args.desktop == "cosmic" else f"-{args.desktop}"
     metrics = performance.BuildMetrics(
         profile,
-        out_dir / performance.METRICS_FILENAMES["x86_64"],
+        out_dir / performance.METRICS_FILENAMES["x86_64"].replace(".json", f"{sfx}.json"),
     )
-    squashfs_path = out_dir / "regicide-arch.img"
+    squashfs_path = out_dir / f"regicide-arch{sfx}.img"
 
     _check_container_runtime()
 
@@ -737,13 +748,14 @@ async def main() -> None:
     async with dagger.Connection(config) as client:
         with metrics.stage("rootfs"):
             if tarball_path is None:
-                print("Building RegicideOSArch COSMIC rootfs...")
+                print(f"Building RegicideOSArch {args.desktop} rootfs...")
                 build_container = await build_arch_cosmic(
                     client,
                     enable_nvidia=not args.no_nvidia,
                     defer_flatpaks=args.defer_flatpaks,
                     include_vm_extras=not args.no_vm_extras,
                     profile=profile,
+                    desktop=args.desktop,
                 )
                 tarball = build_container.file("/var/tmp/regicide-arch.tar.xz")
             else:
@@ -755,7 +767,7 @@ async def main() -> None:
                 tarball_path = await export_tarball_in_chunks(
                     build_container,
                     "/var/tmp/regicide-arch.tar.xz",
-                    out_dir / "regicide-arch.tar.xz",
+                    out_dir / f"regicide-arch{sfx}.tar.xz",
                     export_jobs=profile.export_jobs,
                 )
                 print(f"Output: {tarball_path}")
@@ -792,8 +804,8 @@ async def main() -> None:
                 print("Building bootable live ISO (--iso)...")
                 squashfs_for_iso = client.host().file(str(squashfs_path))
                 live_iso = await build_live_iso(client, tarball, squashfs_for_iso)
-                await live_iso.export(str(out_dir / "regicide-arch.iso"))
-                print(f"Output: {out_dir / 'regicide-arch.iso'}")
+                await live_iso.export(str(out_dir / f"regicide-arch{sfx}.iso"))
+                print(f"Output: {out_dir / f'regicide-arch{sfx}.iso'}")
 
     # Exit the Dagger session before the long host-side builder step. The
     # encrypted image builder boots its own KVM appliance, which needs a lot of
@@ -838,6 +850,7 @@ async def main() -> None:
             "REGICIDE_TARBALL": str(tarball_path),
             "REGICIDE_IMAGE": str(squashfs_path),
             "REGICIDE_ARCH": "amd64",
+            "REGICIDE_SFX": sfx,
         }
         with metrics.stage("supply-chain"):
             subprocess.run(
@@ -849,7 +862,7 @@ async def main() -> None:
     metrics.record_artifact("rootfs_tarball", tarball_path)
     metrics.record_artifact("squashfs", squashfs_path)
     if args.iso:
-        metrics.record_artifact("live_iso", out_dir / "regicide-arch.iso")
+        metrics.record_artifact("live_iso", out_dir / f"regicide-arch{sfx}.iso")
     if args.qcow2 or args.encrypt:
         metrics.record_artifact("qcow2", qcow2_output)
     metrics.write()
