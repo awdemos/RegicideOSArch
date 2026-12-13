@@ -166,15 +166,15 @@ Connect any VNC client to `localhost:5900` and log in as `regicide` / `regicide`
 
 INSTALL TO DISK FROM THE LIVE ISO
 
-Logging into the live session opens the guided installer automatically: an XDG autostart entry (`/etc/xdg/autostart/regicide-installer.desktop`) launches `cosmic-term -e archinstall`, running [archinstall](https://github.com/archlinux/archinstall), the official Arch guided installer. The autostart wrapper (`/usr/local/bin/regicide-installer`, installed by `build-system/arch/post-install.d/77-installer.sh`) only fires on live media — it checks that the root filesystem is squashfs/overlay/ramfs — so it does not pop up on an installed system.
+Logging into the live session opens the guided installer automatically: an XDG autostart entry (`/etc/xdg/autostart/regicide-installer.desktop`) launches `/usr/local/bin/regicide-installer`, which runs `xterm -hold -e sudo archinstall` — [archinstall](https://github.com/archlinux/archinstall), the official Arch guided installer, in a terminal that stays open on crash. (cosmic-term cannot exec arbitrary commands in this image — its `-e` segfaults — so xterm under XWayland is used.) The wrapper only fires on live media — it checks that the root filesystem is squashfs/overlay/ramfs — so it does not pop up on an installed system.
 
 If you closed the installer window, relaunch it manually:
 
 ```bash
-cosmic-term -e archinstall
+xterm -hold -e sudo archinstall
 ```
 
-archinstall runs as `regicide`, which has passwordless sudo, so it can install without a root password.
+archinstall runs as `regicide` via passwordless sudo (wheel NOPASSWD on live media), so it can install without a root password.
 
 NOTE: archinstall produces a stock guided Arch installation. It does not reproduce RegicideOSArch's full post-install tuning (services, Flatpaks, COSMIC idle config, NVIDIA stack). A dedicated installer that replays the full image layout is future work.
 
