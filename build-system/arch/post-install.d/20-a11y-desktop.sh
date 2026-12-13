@@ -2,6 +2,11 @@
 # Accessibility and desktop defaults.
 set -euo pipefail
 
+# COSMIC-specific desktop defaults; skipped for other desktops.
+if [[ "${REGICIDE_DESKTOP:-cosmic}" != "cosmic" ]]; then
+    exit 0
+fi
+
 # Active window hint off, screen reader muted, UI event sounds off.
 mkdir -p /home/regicide/.config/cosmic/com.system76.CosmicComp/v1
 printf 'false' > /home/regicide/.config/cosmic/com.system76.CosmicComp/v1/active_hint
