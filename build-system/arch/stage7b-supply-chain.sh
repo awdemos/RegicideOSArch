@@ -10,6 +10,11 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 TARBALL="${REGICIDE_TARBALL:-${OUTPUT_DIR}/regicide-arch.tar.xz}"
 IMAGE="${REGICIDE_IMAGE:-${OUTPUT_DIR}/regicide-arch.img}"
 PKGDB_DIR="${REGICIDE_SBOM_ROOTFS:-}"
+# Non-default desktops suffix their metadata so concurrent builds don't
+# clobber each other's SBOM/provenance (matches the artifact sfx).
+SFX="${REGICIDE_SFX:-}"
+SBOM_OUT="${OUTPUT_DIR}/sbom.cyclonedx${SFX}.json"
+PROV_OUT="${OUTPUT_DIR}/provenance${SFX}.json"
 
 if [[ -z "${PKGDB_DIR}" ]]; then
     if [[ ! -f "${TARBALL}" ]]; then
@@ -30,14 +35,14 @@ fi
 
 python3 "${REPO_ROOT}/supply-chain/cyclonedx.py" \
     --pkgdb "${PKGDB_DIR}/var/lib/pacman/local" \
-    --name "regicide-arch" \
+    --name "regicide-arch${SFX}" \
     --version "$(python3 -c "import tomllib; print(tomllib.load(open('${REPO_ROOT}/pyproject.toml','rb'))['project']['version'])")" \
-    --output "${OUTPUT_DIR}/sbom.cyclonedx.json"
+    --output "${SBOM_OUT}"
 
 python3 "${REPO_ROOT}/supply-chain/provenance.py" \
     --image "${IMAGE}" \
     --arch "${REGICIDE_ARCH:-amd64}" \
-    --output "${OUTPUT_DIR}/provenance.json"
+    --output "${PROV_OUT}"
 
 # Digest verification runs ONLY against an external pin (env or .sha256
 # sidecar authored by a release process). Self-attesting against a freshly
@@ -58,8 +63,8 @@ fi
 python3 "${REPO_ROOT}/supply-chain/verify_release.py" \
     --image "${IMAGE}" \
     "${SHA256_ARG[@]}" \
-    --provenance "${OUTPUT_DIR}/provenance.json" \
-    --sbom "${OUTPUT_DIR}/sbom.cyclonedx.json" || {
+    --provenance "${PROV_OUT}" \
+    --sbom "${SBOM_OUT}" || {
         echo "Stage 7b (arch): verification failed (fail-closed)" >&2
         exit 1
     }
