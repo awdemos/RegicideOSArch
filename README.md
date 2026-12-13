@@ -164,6 +164,20 @@ qemu-system-x86_64 -enable-kvm -m 8G -smp 4 -cpu host \
 
 Connect any VNC client to `localhost:5900` and log in as `regicide` / `regicide` over forwarded SSH on port `2225`.
 
+INSTALL TO DISK FROM THE LIVE ISO
+
+Logging into the live session opens the guided installer automatically: an XDG autostart entry (`/etc/xdg/autostart/regicide-installer.desktop`) launches `cosmic-term -e archinstall`, running [archinstall](https://github.com/archlinux/archinstall), the official Arch guided installer. The autostart wrapper (`/usr/local/bin/regicide-installer`, installed by `build-system/arch/post-install.d/77-installer.sh`) only fires on live media — it checks that the root filesystem is squashfs/overlay/ramfs — so it does not pop up on an installed system.
+
+If you closed the installer window, relaunch it manually:
+
+```bash
+cosmic-term -e archinstall
+```
+
+archinstall runs as `regicide`, which has passwordless sudo, so it can install without a root password.
+
+NOTE: archinstall produces a stock guided Arch installation. It does not reproduce RegicideOSArch's full post-install tuning (services, Flatpaks, COSMIC idle config, NVIDIA stack). A dedicated installer that replays the full image layout is future work.
+
 BUILD OPTIONS
 
 | Flag | Purpose |
@@ -465,7 +479,7 @@ BOOT THE GENERATED QCOW2
 - [x] NVIDIA open-source driver installation
 - [x] podman + distrobox container tooling
 - [x] SSH and sudo enabled for default user
-- [ ] Bootable ISO / bare-metal installer
+- [x] Bootable ISO with guided installer (archinstall, autostart at login)
 - [ ] Rust replacements of core utilities
 - [ ] AI-native system agents
 - [ ] Merge learnings back into main RegicideOS (Gentoo)
