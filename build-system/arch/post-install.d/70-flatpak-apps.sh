@@ -36,27 +36,31 @@ for app in "${ESSENTIAL_FLATPAKS[@]}"; do
 done
 
 # Minimon COSMIC applet is distributed from the cosmic Flatpak repo, not Flathub.
-echo "Installing essential Flatpak: io.github.cosmic_utils.minimon-applet (from cosmic repo)" | tee -a "${FLATPAK_LOG}"
-if ! flatpak install --system --noninteractive --assumeyes cosmic io.github.cosmic_utils.minimon-applet >>"${FLATPAK_LOG}" 2>&1; then
-    echo "ERROR: essential Flatpak install failed: io.github.cosmic_utils.minimon-applet" | tee -a "${FLATPAK_LOG}"
-    exit 1
+if [[ "${REGICIDE_DESKTOP:-cosmic}" == "cosmic" ]]; then
+    echo "Installing essential Flatpak: io.github.cosmic_utils.minimon-applet (from cosmic repo)" | tee -a "${FLATPAK_LOG}"
+    if ! flatpak install --system --noninteractive --assumeyes cosmic io.github.cosmic_utils.minimon-applet >>"${FLATPAK_LOG}" 2>&1; then
+        echo "ERROR: essential Flatpak install failed: io.github.cosmic_utils.minimon-applet" | tee -a "${FLATPAK_LOG}"
+        exit 1
+    fi
 fi
 
 if [[ "${REGICIDE_DEFER_FLATPAKS:-1}" == "1" ]]; then
     echo "Deferring heavy Flatpak apps to first-boot service"
     mkdir -p /usr/lib/regicide /var/lib/regicide
-    cat > /usr/lib/regicide/install-deferred-flatpaks.sh <<'EOF_DEFER'
+    cat > /usr/lib/regicide/install-deferred-flatpaks.sh <<EOF_DEFER
 #!/bin/bash
 set -euo pipefail
 flatpak remote-add --system flathub https://flathub.org/repo/flathub.flatpakrepo || true
-# COSMIC applets such as Minimon are published in the cosmic Flatpak repo.
-flatpak remote-add --system --if-not-exists cosmic https://apt.pop-os.org/cosmic/cosmic.flatpakrepo || true
+if [[ "${REGICIDE_DESKTOP:-cosmic}" == "cosmic" ]]; then
+    # COSMIC applets such as Minimon are published in the cosmic Flatpak repo.
+    flatpak remote-add --system --if-not-exists cosmic https://apt.pop-os.org/cosmic/cosmic.flatpakrepo || true
+fi
 for app in \
     com.protonvpn.www \
     io.github.dvlv.boxbuddyrs \
     org.gnome.SoundRecorder \
     org.virt_manager.virt-manager; do
-    flatpak install --system --noninteractive --assumeyes flathub "$app" || true
+    flatpak install --system --noninteractive --assumeyes flathub "\$app" || true
 done
 EOF_DEFER
     chmod +x /usr/lib/regicide/install-deferred-flatpaks.sh

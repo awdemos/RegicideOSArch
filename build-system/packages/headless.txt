@@ -1,0 +1,15 @@
+# Headless workspace packages: no desktop environment, no kernel, no GRUB.
+# Consumed by build-system/arch/container/Dockerfile.headless.
+base
+base-devel
+openssh
+git
+tmux
+nodejs
+npm
+podman
+distrobox
+sudo
+curl
+ca-certificates
+util-linux
