@@ -18,13 +18,20 @@ set -euo pipefail
 root_fstype="$(findmnt -no FSTYPE / 2>/dev/null || true)"
 case "$root_fstype" in
     squashfs|overlay|ramfs)
-        exec cosmic-term -e archinstall
         ;;
     *)
         # Installed system: nothing to do.
         exit 0
         ;;
 esac
+
+# cosmic-term cannot exec arbitrary commands (its CLI is --help/--version/-w
+# only; passing -e segfaults it in libwayland-client). Use xterm, which is
+# reliable under XWayland, and -hold so a crash leaves the error readable.
+# archinstall hard-requires root; regicide is wheel NOPASSWD on live media.
+command -v xterm >/dev/null 2>&1 || exit 0
+exec xterm -title "RegicideOS Installer" -fa Monospace -fs 12 -geometry 132x40 \
+    -hold -e sudo archinstall
 EOF
 chmod 0755 /usr/local/bin/regicide-installer
 
