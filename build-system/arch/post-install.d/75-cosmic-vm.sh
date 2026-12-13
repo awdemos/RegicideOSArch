@@ -3,6 +3,10 @@
 # and keep the display output active over VNC.
 set -euo pipefail
 
+if [[ "${REGICIDE_DESKTOP:-cosmic}" != "cosmic" ]]; then
+    exit 0
+fi
+
 # 1. Auto-login regicide directly into COSMIC; do not show the greeter.
 mkdir -p /etc/greetd
 cat > /etc/greetd/cosmic-greeter.toml <<'EOF'

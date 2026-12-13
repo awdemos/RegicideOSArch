@@ -1,0 +1,5 @@
+.venv/
+.git/
+.worktrees/
+node_modules/
+build-system/arch/output/
