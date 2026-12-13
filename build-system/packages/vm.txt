@@ -23,4 +23,5 @@ spice-vdagent
 lvm2
 thin-provisioning-tools
 archinstall
+squashfs-tools
 xterm
