@@ -53,19 +53,49 @@ A_HOST="$(auto_get hostname)"; A_CONFIRM="$(auto_get confirm)"
 list_disks() {
     lsblk -dnpo NAME,SIZE,MODEL,TYPE | awk '$4=="disk"{printf "  %s  %-7s %s\n", "/dev/"$1, $2, $3}'
 }
+# The live medium (ISO device the rootfs came from), bare name w/o partition.
+iso_device() {
+    local d
+    d="$(findmnt -rnno SOURCE,FSTYPE | awk '$2=="iso9660"{print $1; exit}' || true)"
+    d="${d#/dev/}"; d="${d%p*}"
+    printf '%s' "$d"
+}
+# Candidate target disks: real disks, non-removable, not the live medium,
+# largest first (bytes). USB install sticks and card readers are RM=1 and
+# drop out automatically; on a typical machine exactly one disk survives.
+auto_candidates() {
+    local iso; iso="$(iso_device)"
+    lsblk -bnpo NAME,SIZE,RM,TYPE 2>/dev/null \
+        | awk -v iso="$iso" '$4=="disk" && $3==0 && $1!=iso
+              && $1 !~ /^(zram|loop|ram|sr|dm-)/ {print $1, $2}' \
+        | sort -k2,2nr
+}
+auto_pick_disk() {
+    local c; c="$(auto_candidates)"
+    [[ -n "$c" ]] || die "no suitable target disk: need a non-removable disk other than the live media"
+    printf '%s\n' "$c" | head -n1 | awk '{print $1}'
+}
 pick_disk() {
     log "Available disks:"
     list_disks
-    # Refuse the live medium (the ISO device the rootfs came from).
-    local iso_dev; iso_dev="$(findmnt -rnno SOURCE,TARGET,FSTYPE | awk '$3=="iso9660"{print $1; exit}' || true)"
-    iso_dev="${iso_dev#/dev/}"; iso_dev="${iso_dev%p*}"
-    local sel="" name
+    local iso; iso="$(iso_device)"
+    local sel="" name cand
     while true; do
-        printf 'Target disk (e.g. sda): '
-        read -r name
-        [[ -n "$name" ]] || { die "no disk selected"; }
+        printf 'Target disk (e.g. sda; empty = auto-pick): '
+        read -r name || true
+        if [[ -z "$name" ]]; then
+            # Empty line (or EOF on a headless tty): auto-pick when there is
+            # exactly one candidate instead of dying with "no disk selected".
+            cand="$(auto_candidates)"
+            if [[ "$(printf '%s\n' "$cand" | grep -c . || true)" == "1" ]]; then
+                name="$(printf '%s\n' "$cand" | head -n1 | awk '{print $1}')"
+                log "auto-picking the only target disk: /dev/$name"
+            else
+                die "no disk selected (type a disk name, or attach a non-removable target disk)"
+            fi
+        fi
         name="${name#/dev/}"
-        [[ -n "$iso_dev" && "$name" == "$iso_dev" ]] && { echo "refusing: that is the live medium"; continue; }
+        [[ -n "$iso" && "$name" == "$iso" ]] && { echo "refusing: that is the live medium"; continue; }
         [[ -b "/dev/$name" ]] || { echo "not a block device: /dev/$name"; continue; }
         lsblk -dn "/dev/$name" >/dev/null 2>&1 || { echo "not a disk: /dev/$name"; continue; }
         sel="$name"; break
@@ -258,6 +288,10 @@ GRUBDEFAULT
     log "Removing installer from target (live-media only)"
     rm -f "$W/roots/usr/local/bin/regicide-install" \
           "$W/roots/usr/local/bin/regicide-installer" \
+          "$W/roots/usr/local/bin/regicide-autoinstall" \
+          "$W/roots/etc/regicide-install.conf" \
+          "$W/roots/etc/systemd/system/regicide-autoinstall.service" \
+          "$W/roots/etc/systemd/system/multi-user.target.wants/regicide-autoinstall.service" \
           "$W/roots/etc/xdg/autostart/regicide-installer.desktop" \
           "$W/roots/usr/share/applications/regicide-installer.desktop"
     rm -f "$W"/roots/usr/share/icons/hicolor/*/apps/regicide-installer.png*
@@ -306,7 +340,14 @@ if [[ "$MENU_CHOICE" == "2" ]]; then
 fi
 
 log "RegicideOSArch installer — full image install (no network needed)"
-DISK="${A_DISK:-$(pick_disk)}"
+if [[ -n "$A_DISK" ]]; then
+    DISK="$A_DISK"
+elif [[ -n "$AUTO" ]]; then
+    DISK="$(auto_pick_disk)"
+    log "auto mode without disk= — picked /dev/$DISK"
+else
+    DISK="$(pick_disk)"
+fi
 if [[ -z "$A_CONFIRM" ]]; then
     confirm_destructive "$DISK"
 else
@@ -360,5 +401,91 @@ exec xterm -title "RegicideOS Installer" -fa Monospace -fs 12 -geometry 132x40 \
     -hold -e sudo /usr/local/bin/regicide-install
 EOF
 chmod 0755 /usr/local/bin/regicide-installer
+
+# --- unattended install (live-ISO appliance mode) ----------------------------
+# The ISO already contains the finished image and the live session is only
+# installation media, so by default the stick installs itself on boot with
+# zero prompts: regicide-autoinstall.service runs before the desktop, writes
+# the full image to the only sane target disk, powers off when done, and
+# strips every installer artifact from the target (see do_install above).
+# Override via /etc/regicide-install.conf (overlay-writable in the live
+# session) or REGICIDE_INSTALL_AUTO for testing.
+cat > /etc/regicide-install.conf << CONF
+# RegicideOSArch unattended install settings (live ISO only; stripped from
+# the installed system). AUTO_INSTALL=0 to disable boot-time auto-install.
+AUTO_INSTALL=1
+# Empty = auto-pick: largest non-removable disk that is not the live media.
+TARGET_DISK=
+ROOT_PASSWORD=***
+USER_PASSWORD=***
+HOSTNAME=regicideos
+CONF
+chmod 0644 /etc/regicide-install.conf
+
+cat > /usr/local/bin/regicide-autoinstall << 'AUTOINSTALL_EOF'
+#!/usr/bin/env bash
+# Boot-time unattended installer (live ISO appliance mode). Runs before the
+# desktop as a oneshot service. Never touches an installed system; on failure
+# it logs and lets boot continue so the interactive installer is reachable.
+set -uo pipefail
+root_fstype="$(findmnt -no FSTYPE / 2>/dev/null || true)"
+case "$root_fstype" in
+    squashfs|overlay|ramfs) ;;
+    *) exit 0 ;;
+esac
+CONF_FILE=/etc/regicide-install.conf
+[[ -f "$CONF_FILE" ]] || exit 0
+# shellcheck disable=SC1090
+. "$CONF_FILE"
+[[ "${AUTO_INSTALL:-0}" == "1" ]] || exit 0
+
+LOG=/tmp/regicide-install.log
+say() {
+    printf '%s\n' "$*" >> "$LOG"
+    printf '%s\n' "$*" > /dev/tty1 2>/dev/null || true
+    printf '%s\n' "$*" > /dev/console 2>/dev/null || true
+}
+
+say "=== RegicideOSArch unattended install starting ==="
+say "Full log: $LOG"
+AUTO_STR="rootpw=${ROOT_PASSWORD:-};userpw=${USER_PASSWORD:-};hostname=${HOSTNAME:-regicideos};confirm=YES"
+[[ -n "${TARGET_DISK:-}" ]] && AUTO_STR="disk=${TARGET_DISK};${AUTO_STR}"
+
+if REGICIDE_INSTALL_AUTO="$AUTO_STR" /usr/local/bin/regicide-install >> "$LOG" 2>&1; then
+    say "=== Install complete ==="
+    say "Remove the install media, then power on. Powering off now."
+    sync
+    sleep 5
+    systemctl poweroff 2>/dev/null || poweroff -f
+else
+    rc=$?
+    say "=== Install FAILED (exit $rc) — see $LOG ==="
+    say "Continuing to the desktop; run 'sudo /usr/local/bin/regicide-install' interactively."
+    exit 0
+fi
+AUTOINSTALL_EOF
+chmod 0755 /usr/local/bin/regicide-autoinstall
+
+mkdir -p /etc/systemd/system
+cat > /etc/systemd/system/regicide-autoinstall.service << 'UNIT_EOF'
+[Unit]
+Description=RegicideOSArch unattended disk install (live ISO only)
+After=local-fs.target systemd-udev-settle.service
+Wants=systemd-udev-settle.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/regicide-autoinstall
+TimeoutStartSec=0
+
+[Install]
+WantedBy=multi-user.target
+UNIT_EOF
+chmod 0644 /etc/systemd/system/regicide-autoinstall.service
+if ! systemctl enable regicide-autoinstall.service 2>/dev/null; then
+    mkdir -p /etc/systemd/system/multi-user.target.wants
+    ln -sf ../regicide-autoinstall.service \
+        /etc/systemd/system/multi-user.target.wants/regicide-autoinstall.service
+fi
 
 echo "regicide-install installed"
