@@ -253,6 +253,14 @@ GRUBDEFAULT
     set_pw regicide "$userpw"
 
     log "Unmounting"
+    # The installer lives on live media only: strip every installer artifact
+    # from the target so the installed system carries none of it.
+    log "Removing installer from target (live-media only)"
+    rm -f "$W/roots/usr/local/bin/regicide-install" \
+          "$W/roots/usr/local/bin/regicide-installer" \
+          "$W/roots/etc/xdg/autostart/regicide-installer.desktop" \
+          "$W/roots/usr/share/applications/regicide-installer.desktop"
+    rm -f "$W"/roots/usr/share/icons/hicolor/*/apps/regicide-installer.png*
     for m in tmp run sys proc dev boot/efi; do umount -R "$W/roots/$m" 2>/dev/null || umount "$W/roots/$m" 2>/dev/null || true; done
     umount "$W/efi" "$W/roots" 2>/dev/null || true
     sync
@@ -322,15 +330,18 @@ do_install "$DISK" "$ROOTPW" "$USERPW" "$HOSTN"
 INSTALLER_EOF
 chmod 0755 /usr/local/bin/regicide-install
 
-# Point the live-session autostart at the RegicideOS installer (menu:
-# 1 = full image install, 2 = stock archinstall).
+# Point the live-session autostart at the RegicideOS installer. The .desktop
+# entry must launch the xterm WRAPPER (regicide-install reads stdin prompts
+# and needs a terminal; COSMIC autostart gives none — Terminal=false means a
+# direct Exec would run invisibly and die).
 cat > /etc/xdg/autostart/regicide-installer.desktop << 'EOF'
 [Desktop Entry]
 Type=Application
 Name=Install RegicideOS
 Comment=Guided installer for RegicideOSArch
-Exec=/usr/local/bin/regicide-install
+Exec=/usr/local/bin/regicide-installer
 Terminal=false
+StartupNotify=false
 EOF
 chmod 0644 /etc/xdg/autostart/regicide-installer.desktop
 

@@ -308,6 +308,9 @@ def _stage_repo_inputs(stage: str) -> list[tuple[str, str]]:
             ("build-system/arch/seed-overlays.sh", "/src/build-system/arch/seed-overlays.sh"),
         ],
         "56-ai-workforce.sh": [("ai-workforce", "/src/ai-workforce")],
+        "79-wallpapers.sh": [
+            ("build-system/arch/wallpapers", "/src/build-system/arch/wallpapers"),
+        ],
     }.get(stage, [])
 
 
