@@ -166,11 +166,23 @@ Connect any VNC client to `localhost:5900` and log in as `regicide` / `regicide`
 
 INSTALL TO DISK FROM THE LIVE ISO
 
-Logging into the live session opens the guided installer automatically: an XDG autostart entry (`/etc/xdg/autostart/regicide-installer.desktop`) launches `/usr/local/bin/regicide-installer`, which runs `sudo /usr/local/bin/regicide-install` in an xterm that stays open on crash. (cosmic-term cannot exec arbitrary commands in this image — its `-e` segfaults — so xterm under XWayland is used.) The launcher only fires on live media — it checks that the root filesystem is squashfs/overlay/ramfs — so it does not pop up on an installed system.
+The ISO is the finished image plus installation media only — so it installs
+itself. Boot the stick and walk away: `regicide-autoinstall.service` runs
+before the desktop, writes the full image to the target disk (auto-picked:
+largest non-removable disk that is not the live media), prints progress on
+tty1, and powers off when done. Log in as `regicide` / `regicide` (or `root`)
+after rebooting from the installed disk. Settings live in
+`/etc/regicide-install.conf` (overlay-writable in the live session):
+`AUTO_INSTALL=0` disables boot-time install, `TARGET_DISK` pins the disk.
+Failure never bricks the boot: the service logs to `/tmp/regicide-install.log`,
+tells you on tty1, and continues to the desktop.
 
-The installer offers two paths:
+Interactive fallback (still available if you closed the window or disabled
+auto-install): an XDG autostart entry (`/etc/xdg/autostart/regicide-installer.desktop`) launches `/usr/local/bin/regicide-installer`, which runs `sudo /usr/local/bin/regicide-install` in an xterm that stays open on crash. (cosmic-term cannot exec arbitrary commands in this image — its `-e` segfaults — so xterm under XWayland is used.) The launcher only fires on live media — it checks that the root filesystem is squashfs/overlay/ramfs — so it does not pop up on an installed system.
 
-1. **Install RegicideOSArch to disk (default, recommended)** — replays the full live image onto the target disk: GPT layout EFI (512M, vfat) + ROOTS (12G, btrfs `/`) + OVERLAY (4G, btrfs, overlayfs uppers for `/etc`, `/var`, `/usr`) + HOME (rest, btrfs, subvol `home` seeded from the image). Identical layout to the QEMU disk images built by `build-qemu-image.sh`, including GRUB (`--removable`, UEFI), regenerated initramfs, fstab, overlay mount units, fresh machine-id, and your chosen root/regicide passwords (empty = account locked). The rootfs comes from `live/rootfs.img` on the ISO — **no network needed**. Destructive: it requires you to type the target disk name to confirm, and refuses the live medium. UEFI only.
+The interactive installer offers two paths:
+
+1. **Install RegicideOSArch to disk (default, recommended)** — replays the full live image onto the target disk: GPT layout EFI (512M, vfat) + ROOTS (12G, btrfs `/`) + OVERLAY (4G, btrfs, overlayfs uppers for `/etc`, `/var`, `/usr`) + HOME (rest, btrfs, subvol `home` seeded from the image). Identical layout to the QEMU disk images built by `build-qemu-image.sh`, including GRUB (`--removable`, UEFI), regenerated initramfs, fstab, overlay mount units, fresh machine-id, and your chosen root/regicide passwords (empty = account locked). The rootfs comes from `live/rootfs.img` on the ISO — **no network needed**. Destructive: it requires you to type the target disk name to confirm, and refuses the live medium. Pressing Enter at the disk prompt auto-picks when exactly one candidate disk exists. UEFI only.
 2. **archinstall** — the stock [Arch guided installer](https://github.com/archlinux/archinstall). Produces a plain Arch system, *not* RegicideOSArch (no services/Flatpaks/COSMIC idle config/NVIDIA tuning). For comparison or recovery only.
 
 If you closed the installer window, relaunch it manually:
@@ -489,6 +501,7 @@ BOOT THE GENERATED QCOW2
 - [x] SSH and sudo enabled for default user
 - [x] Bootable ISO with guided installer (autostart at login)
 - [x] Dedicated disk installer replaying the full image (btrfs ROOTS/OVERLAY/HOME, GRUB, no network)
+- [x] Unattended ISO install: boots, installs itself to the target disk, powers off (regicide-autoinstall.service)
 - [ ] Rust replacements of core utilities
 - [ ] AI-native system agents
 - [ ] Merge learnings back into main RegicideOS (Gentoo)
