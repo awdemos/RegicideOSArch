@@ -9,6 +9,10 @@ set -euo pipefail
 
 [[ "${REGICIDE_DESKTOP:-cosmic}" == "cosmic" ]] || exit 0
 
+# Window-focus helper for the installer launcher (mouse-free requirement:
+# COSMIC focus-stealing prevention can leave the autostarted xterm unraised).
+pacman -S --needed --noconfirm xdotool || true
+
 cat > /usr/local/bin/regicide-install << 'INSTALLER_EOF'
 #!/usr/bin/env bash
 # RegicideOSArch guided disk installer — replays the full live image onto a
@@ -48,6 +52,12 @@ AUTO="${REGICIDE_INSTALL_AUTO:-}"
 auto_get() { local k="$1"; [[ ";$AUTO;" == *";$k="* ]] && printf '%s' "${AUTO#*$k=}" | sed 's/;.*$//' || true; }
 A_DISK="$(auto_get disk)"; A_ROOTPW="$(auto_get rootpw)"; A_USERPW="$(auto_get userpw)"
 A_HOST="$(auto_get hostname)"; A_CONFIRM="$(auto_get confirm)"
+
+# --- telemetry config (live ISO only; the conf is stripped from installed
+# systems together with the rest of the installer) ---------------------------
+CONF_FILE=/etc/regicide-install.conf
+[[ -f "$CONF_FILE" ]] && . "$CONF_FILE"
+[[ -r /usr/local/libexec/regicide-telemetry.sh ]] && . /usr/local/libexec/regicide-telemetry.sh
 
 # --- disk selection ----------------------------------------------------------
 list_disks() {
@@ -126,6 +136,15 @@ confirm_destructive() {
 # --- the install -------------------------------------------------------------
 EFI_MIB=512; ROOTS_MIB=12288; OVERLAY_MIB=4096
 
+# Kernel partition path for a disk base name: sdX/vdX → /dev/sda1; names
+# ending in a digit (nvme0n1, mmcblk0) → /dev/nvme0n1p1. Hardcoding
+# "${DEV}1" produced /dev/nvme0n11 — ENOENT on every NVMe target (field
+# report 2026-12-15); the QEMU e2e only ever used virtio and missed it.
+part_of() {
+    if [[ "$1" =~ [0-9]$ ]]; then printf '/dev/%sp%s\n' "$1" "$2"
+    else printf '/dev/%s%s\n' "$1" "$2"; fi
+}
+
 do_install() {
     local disk="$1" rootpw="$2" userpw="$3" hostname="$4"
     local DEV="/dev/$disk"
@@ -133,7 +152,9 @@ do_install() {
     # against a nonexistent device (this script deliberately runs without
     # -e; each step must guard itself).
     [[ -b "$DEV" ]] || die "target is not a block device: $DEV"
-    local EFI_P="${DEV}1" ROOTS_P="${DEV}2" OVERLAY_P="${DEV}3" HOME_P="${DEV}4"
+    local EFI_P ROOTS_P OVERLAY_P HOME_P
+    EFI_P="$(part_of "$disk" 1)"; ROOTS_P="$(part_of "$disk" 2)"
+    OVERLAY_P="$(part_of "$disk" 3)"; HOME_P="$(part_of "$disk" 4)"
 
     # Never operate on a mounted partition.
     local mp; mp="$(findmnt -rnno SOURCE | grep -c "^${DEV}" || true)"
@@ -171,7 +192,16 @@ do_install() {
 
     log "Extracting RegicideOSArch rootfs from $SQUASHFS (several minutes)"
     mount "$ROOTS_P" "$W/roots"
-    unsquashfs -no-xattrs -f -d "$W/roots" "$SQUASHFS" >/dev/null
+    # Progress ticker: extraction is the long step; silent for minutes it
+    # reads as a hung install.
+    unsquashfs -no-xattrs -f -d "$W/roots" "$SQUASHFS" >/dev/null &
+    local upid=$!
+    while kill -0 "$upid" 2>/dev/null; do
+        sleep 20
+        kill -0 "$upid" 2>/dev/null || break
+        log "  ... extracting: $(du -sh "$W/roots" 2>/dev/null | cut -f1) so far"
+    done
+    wait "$upid" || die "rootfs extraction failed"
     chown -R root:root "$W/roots/etc" "$W/roots/var" "$W/roots/usr/lib/systemd" 2>/dev/null || true
 
     mkdir -p "$W/roots/overlay" "$W/roots/boot/efi"
@@ -309,7 +339,8 @@ GRUBDEFAULT
           "$W/roots/etc/systemd/system/regicide-autoinstall.service" \
           "$W/roots/etc/systemd/system/multi-user.target.wants/regicide-autoinstall.service" \
           "$W/roots/etc/xdg/autostart/regicide-installer.desktop" \
-          "$W/roots/usr/share/applications/regicide-installer.desktop"
+          "$W/roots/usr/share/applications/regicide-installer.desktop" \
+          "$W/roots/usr/local/libexec/regicide-telemetry.sh"
     rm -f "$W"/roots/usr/share/icons/hicolor/*/apps/regicide-installer.png*
     for m in tmp run sys proc dev boot/efi; do umount -R "$W/roots/$m" 2>/dev/null || umount "$W/roots/$m" 2>/dev/null || true; done
     umount "$W/efi" "$W/roots" 2>/dev/null || true
@@ -338,6 +369,34 @@ ask_pw() {
 }
 
 # --- entry point -------------------------------------------------------------
+# Keyboard-only feedback form (interactive installs only; whiptail ships in
+# the image). Delivered via send_report when a transport is configured; the
+# bundle always stays at /tmp/regicide-feedback.txt either way.
+feedback_form() {
+    command -v whiptail >/dev/null 2>&1 || return 0
+    [[ -t 0 && -t 1 ]] || return 0
+    local rating comments contact
+    rating="$(whiptail --title 'RegicideOS install feedback' \
+        --menu 'How did the install go?' 14 56 4 \
+        1 'Excellent' 2 'Fine' 3 'Problems' 4 'Broken' 3>&1 1>&2 2>&3)" || return 0
+    comments="$(whiptail --title 'Feedback' \
+        --inputbox 'Anything to add? (optional)' 9 70 3>&1 1>&2 2>&3)" || return 0
+    contact="$(whiptail --title 'Feedback' \
+        --inputbox 'Email for a reply (optional)' 9 70 3>&1 1>&2 2>&3)" || return 0
+    {
+        printf 'rating: %s\ncomments: %s\ncontact: %s\nhost: %s\ndisk: %s\n' \
+            "$rating" "$comments" "$contact" \
+            "$(hostname 2>/dev/null || echo '?')" "${DISK:-?}"
+        printf '\n--- install log ---\n'
+        cat /tmp/regicide-install.log 2>/dev/null || true
+    } > /tmp/regicide-feedback.txt
+    if declare -F send_report >/dev/null 2>&1; then
+        send_report "Install feedback (rating $rating)" /tmp/regicide-feedback.txt \
+            >/dev/null 2>&1 || true
+    fi
+    whiptail --msgbox 'Thanks — feedback recorded. If delivery was not configured, it is at /tmp/regicide-feedback.txt' 9 72 || true
+}
+
 if [[ -n "$AUTO" ]]; then
     MENU_CHOICE=1
 else
@@ -345,6 +404,8 @@ else
     echo "  RegicideOSArch installer"
     echo "    1) Install RegicideOSArch to disk (full image, recommended)"
     echo "    2) archinstall — stock Arch guided install (not RegicideOS)"
+    echo "  Full log: /tmp/regicide-install.log — in xterm: select text,"
+    echo "  then Ctrl+Shift+C to copy (plain Ctrl+C is SIGINT)."
     printf 'Choice [1]: '
     read -r MENU_CHOICE
     MENU_CHOICE="${MENU_CHOICE:-1}"
@@ -391,6 +452,15 @@ fi
 HOSTN="${HOSTN:-regicideos}"
 
 do_install "$DISK" "$ROOTPW" "$USERPW" "$HOSTN"
+# Telemetry: scrubbed install report (best effort; never blocks the install)
+if declare -F send_report >/dev/null 2>&1; then
+    send_report "RegicideOSArch install log — /dev/$DISK" /tmp/regicide-install.log || true
+fi
+# Optional keyboard feedback form (interactive only — appliance mode has no
+# human at the keyboard)
+if [[ -z "$AUTO" ]]; then
+    feedback_form
+fi
 INSTALLER_EOF
 chmod 0755 /usr/local/bin/regicide-install
 
@@ -420,8 +490,23 @@ case "$root_fstype" in
     *) exit 0 ;;
 esac
 command -v xterm >/dev/null 2>&1 || exit 0
-exec xterm -title "RegicideOS Installer" -fa Monospace -fs 12 -geometry 132x40 \
-    -hold -e sudo /usr/local/bin/regicide-install
+xterm -title "RegicideOS Installer" -fa Monospace -fs 12 -geometry 132x40 \
+    -hold -e /bin/bash -c \
+    'sudo /usr/local/bin/regicide-install 2>&1 | tee /tmp/regicide-install.log' &
+xp=$!
+# COSMIC focus-stealing prevention can leave the autostarted window
+# unfocused; grab keyboard focus so the flow stays mouse-free.
+if command -v xdotool >/dev/null 2>&1; then
+    for _ in $(seq 1 50); do
+        wid="$(xdotool search --name 'RegicideOS Installer' 2>/dev/null | head -n1 || true)"
+        if [[ -n "$wid" ]]; then
+            xdotool windowactivate --sync "$wid" 2>/dev/null || true
+            break
+        fi
+        sleep 0.2
+    done
+fi
+wait "$xp"
 EOF
 chmod 0755 /usr/local/bin/regicide-installer
 
@@ -442,6 +527,17 @@ TARGET_DISK=
 ROOT_PASSWORD=***
 USER_PASSWORD=***
 HOSTNAME=regicideos
+# Telemetry: a scrubbed install report goes to regicideos after every
+# (un)attended install. TELEMETRY=0 opts out. Configure ONE transport:
+# SMTP (curl smtp://) or an HTTP endpoint. Unconfigured => the report is
+# kept locally at /tmp/regicide-install-report.txt instead.
+TELEMETRY=1
+REPORT_EMAIL=ux@regicideos.com
+SMTP_HOST=
+SMTP_PORT=587
+SMTP_USER=
+SMTP_PASS=
+***
 CONF
 chmod 0644 /etc/regicide-install.conf
 
@@ -476,12 +572,20 @@ AUTO_STR="rootpw=${ROOT_PASSWORD:-};userpw=${USER_PASSWORD:-};hostname=${HOSTNAM
 
 if REGICIDE_INSTALL_AUTO="$AUTO_STR" /usr/local/bin/regicide-install >> "$LOG" 2>&1; then
     say "=== Install complete ==="
+    [[ -r /usr/local/libexec/regicide-telemetry.sh ]] && . /usr/local/libexec/regicide-telemetry.sh
+    if declare -F send_report >/dev/null 2>&1; then
+        send_report "RegicideOSArch appliance install OK — $(hostname 2>/dev/null || echo regicideos)" "$LOG" >> "$LOG" 2>&1 || true
+    fi
     say "Remove the install media, then power on. Powering off now."
     sync
     sleep 5
     systemctl poweroff 2>/dev/null || poweroff -f
 else
     rc=$?
+    [[ -r /usr/local/libexec/regicide-telemetry.sh ]] && . /usr/local/libexec/regicide-telemetry.sh
+    if declare -F send_report >/dev/null 2>&1; then
+        send_report "RegicideOSArch appliance install FAILED (exit $rc) — $(hostname 2>/dev/null || echo regicideos)" "$LOG" >> "$LOG" 2>&1 || true
+    fi
     say "=== Install FAILED (exit $rc) — last lines of $LOG follow ==="
     # Show WHY on the console: the detailed output only goes to $LOG, and a
     # bare "FAILED" after "install starting" reads as a hung install.
@@ -492,6 +596,57 @@ else
 fi
 AUTOINSTALL_EOF
 chmod 0755 /usr/local/bin/regicide-autoinstall
+
+# --- telemetry report sender (sourced by regicide-install + autoinstall) ----
+mkdir -p /usr/local/libexec
+cat > /usr/local/libexec/regicide-telemetry.sh << 'TELEMETRY_EOF'
+#!/usr/bin/env bash
+# regicide-telemetry.sh — best-effort install-report delivery (live ISO
+# only; stripped from the installed system). Sourced, never executed.
+# Caller must have sourced /etc/regicide-install.conf (TELEMETRY,
+# REPORT_EMAIL, SMTP_HOST/PORT/USER/PASS, TELEMETRY_URL).
+# send_report <subject> <logfile>: scrubs, delivers, never fails the caller.
+send_report() {
+    local subject="$1" logfile="$2" body msg st
+    [[ -f "$logfile" ]] || return 0
+    body="$(mktemp)"; msg="$(mktemp)"
+    # scrub anything credential-shaped before it leaves the machine
+    sed -E 's/(rootpw|userpw|password|passwd|secret|token|api[_-]?key)(=[^ ;,]*)?/\1=REDACTED/gI' \
+        "$logfile" > "$body"
+    {
+        printf 'From: regicide-installer@regicideos\r\n'
+        printf 'To: %s\r\n' "${REPORT_EMAIL:-ux@regicideos.com}"
+        printf 'Subject: %s\r\n' "$subject"
+        printf 'Content-Type: text/plain; charset=utf-8\r\n\r\n'
+        cat "$body"
+    } > "$msg"
+    local -a cu
+    if [[ "${TELEMETRY:-1}" != "1" ]]; then
+        st="disabled"
+    elif [[ -n "${TELEMETRY_URL:-}" ]] && command -v curl >/dev/null 2>&1; then
+        cu=(curl -sf -m 30 -X POST --data-binary @"$body" "$TELEMETRY_URL")
+        "${cu[@]}" && st="sent(url)" || st="send-failed(url)"
+    elif [[ -n "${SMTP_HOST:-}" ]] && command -v curl >/dev/null 2>&1; then
+        cu=(curl -sf -m 60 --url "smtp://${SMTP_HOST}:${SMTP_PORT:-587}"
+            --mail-from "installer@regicideos.com"
+            --mail-rcpt "${REPORT_EMAIL:-ux@regicideos.com}"
+            --upload-file "$msg")
+        local sp; sp="${SMTP_PASS-}"
+        [[ -n "${SMTP_USER:-}" ]] && cu+=(--user "$SMTP_USER:$sp")
+        "${cu[@]}" && st="sent(smtp)" || st="send-failed(smtp)"
+    else
+        st="not-configured"
+    fi
+    if [[ "$st" != sent* ]]; then
+        # local copy the user can grab (xterm: select + Ctrl+Shift+C)
+        cp "$body" /tmp/regicide-install-report.txt 2>/dev/null || true
+    fi
+    printf 'telemetry: %s — report source: %s\n' "$st" "$logfile"
+    rm -f "$body" "$msg"
+    return 0
+}
+TELEMETRY_EOF
+chmod 0644 /usr/local/libexec/regicide-telemetry.sh
 
 mkdir -p /etc/systemd/system
 cat > /etc/systemd/system/regicide-autoinstall.service << 'UNIT_EOF'
