@@ -51,7 +51,11 @@ A_HOST="$(auto_get hostname)"; A_CONFIRM="$(auto_get confirm)"
 
 # --- disk selection ----------------------------------------------------------
 list_disks() {
-    lsblk -dnpo NAME,SIZE,MODEL,TYPE | awk '$4=="disk"{printf "  %s  %-7s %s\n", "/dev/"$1, $2, $3}'
+    # No -p: NAME must stay bare ("sda") — every other path in this script
+    # assumes bare names (and prepends /dev/ itself). No MODEL column: model
+    # strings contain spaces ("QEMU VIRTIO Disk") and shift the TYPE field,
+    # which silently emptied the whole list.
+    lsblk -dno NAME,SIZE,TYPE | awk '$3=="disk"{printf "  %s  %s\n", "/dev/"$1, $2}'
 }
 # The live medium (ISO device the rootfs came from), bare name w/o partition.
 iso_device() {
@@ -65,9 +69,13 @@ iso_device() {
 # drop out automatically; on a typical machine exactly one disk survives.
 auto_candidates() {
     local iso; iso="$(iso_device)"
-    lsblk -bnpo NAME,SIZE,RM,TYPE 2>/dev/null \
-        | awk -v iso="$iso" '$4=="disk" && $3==0 && $1!=iso
-              && $1 !~ /^(zram|loop|ram|sr|dm-)/ {print $1, $2}' \
+    # No -p: bare NAMEs so the iso exclusion ($1!=iso) and the zram/loop/
+    # ram/sr/dm- prefix filter actually match. With /dev/-prefixed names the
+    # live medium was never excluded and auto_pick returned "/dev/sda",
+    # which do_install then doubled to "/dev//dev/sda" (ENOENT everywhere).
+    lsblk -bno NAME,SIZE,RM,TYPE 2>/dev/null \
+        | awk -v iso="$iso" '$4=="disk" && $3==0 && $1!=iso {print $1, $2}' \
+        | grep -vE '^(zram|loop|ram|sr|dm-)' \
         | sort -k2,2nr
 }
 auto_pick_disk() {
@@ -100,7 +108,11 @@ pick_disk() {
         lsblk -dn "/dev/$name" >/dev/null 2>&1 || { echo "not a disk: /dev/$name"; continue; }
         sel="$name"; break
     done
-    printf '%s' "$sel"
+    # Result via global, NOT stdout: this function prompts on the terminal,
+    # and $(pick_disk) would swallow the prompts/list into the variable —
+    # the user would type a disk name at an invisible prompt and then hit
+    # "confirmation mismatch" at the visible one.
+    PICKED_DISK="$sel"
 }
 
 confirm_destructive() {
@@ -117,6 +129,10 @@ EFI_MIB=512; ROOTS_MIB=12288; OVERLAY_MIB=4096
 do_install() {
     local disk="$1" rootpw="$2" userpw="$3" hostname="$4"
     local DEV="/dev/$disk"
+    # Fail fast on a bad target instead of barreling through every step
+    # against a nonexistent device (this script deliberately runs without
+    # -e; each step must guard itself).
+    [[ -b "$DEV" ]] || die "target is not a block device: $DEV"
     local EFI_P="${DEV}1" ROOTS_P="${DEV}2" OVERLAY_P="${DEV}3" HOME_P="${DEV}4"
 
     # Never operate on a mounted partition.
@@ -346,14 +362,21 @@ elif [[ -n "$AUTO" ]]; then
     DISK="$(auto_pick_disk)"
     log "auto mode without disk= — picked /dev/$DISK"
 else
-    DISK="$(pick_disk)"
+    pick_disk
+    DISK="$PICKED_DISK"
 fi
+# Normalize: TARGET_DISK in the conf (or a typed name) may carry the /dev/
+# prefix; do_install prepends it itself.
+DISK="${DISK#/dev/}"
 if [[ -z "$A_CONFIRM" ]]; then
     confirm_destructive "$DISK"
 else
     [[ "$A_CONFIRM" == "YES" ]] || die "AUTO mode requires confirm=YES"
 fi
-if [[ -n "$A_ROOTPW" || -n "$A_USERPW" ]]; then
+if [[ -n "$AUTO" || -n "$A_ROOTPW" || -n "$A_USERPW" ]]; then
+    # AUTO mode never prompts: under the service unit stdin is /dev/null, so
+    # an ask_pw() there would silently lock both accounts. Empty passwords
+    # in AUTO mean "lock the account", per /etc/regicide-install.conf docs.
     ROOTPW="$A_ROOTPW"; USERPW="$A_USERPW"
 else
     ROOTPW="$(ask_pw 'root password')"
@@ -447,7 +470,7 @@ say() {
 }
 
 say "=== RegicideOSArch unattended install starting ==="
-say "Full log: $LOG"
+say "This takes several minutes. Live progress: $LOG"
 AUTO_STR="rootpw=${ROOT_PASSWORD:-};userpw=${USER_PASSWORD:-};hostname=${HOSTNAME:-regicideos};confirm=YES"
 [[ -n "${TARGET_DISK:-}" ]] && AUTO_STR="disk=${TARGET_DISK};${AUTO_STR}"
 
@@ -459,7 +482,11 @@ if REGICIDE_INSTALL_AUTO="$AUTO_STR" /usr/local/bin/regicide-install >> "$LOG" 2
     systemctl poweroff 2>/dev/null || poweroff -f
 else
     rc=$?
-    say "=== Install FAILED (exit $rc) — see $LOG ==="
+    say "=== Install FAILED (exit $rc) — last lines of $LOG follow ==="
+    # Show WHY on the console: the detailed output only goes to $LOG, and a
+    # bare "FAILED" after "install starting" reads as a hung install.
+    tail -n 12 "$LOG" > /dev/tty1 2>/dev/null || true
+    tail -n 12 "$LOG" > /dev/console 2>/dev/null || true
     say "Continuing to the desktop; run 'sudo /usr/local/bin/regicide-install' interactively."
     exit 0
 fi
