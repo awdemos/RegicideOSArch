@@ -9,10 +9,6 @@ set -euo pipefail
 
 [[ "${REGICIDE_DESKTOP:-cosmic}" == "cosmic" ]] || exit 0
 
-# Window-focus helper for the installer launcher (mouse-free requirement:
-# COSMIC focus-stealing prevention can leave the autostarted xterm unraised).
-pacman -S --needed --noconfirm xdotool || true
-
 cat > /usr/local/bin/regicide-install << 'INSTALLER_EOF'
 #!/usr/bin/env bash
 # RegicideOSArch guided disk installer — replays the full live image onto a
@@ -55,6 +51,20 @@ A_HOST="$(auto_get hostname)"; A_CONFIRM="$(auto_get confirm)"
 
 # --- telemetry config (live ISO only; the conf is stripped from installed
 # systems together with the rest of the installer) ---------------------------
+# Hard guard: this script destroys disks. It may only ever run from live
+# media — refuse on an installed system even if something starts it.
+rf="$(findmnt -no FSTYPE / 2>/dev/null || true)"
+if [[ -n "$rf" && "$rf" != squashfs && "$rf" != overlay && "$rf" != ramfs ]]; then
+    echo "regicide-install: refusing to run on an installed system (root is $rf)" >&2
+    exit 1
+fi
+# Single-flight: the interactive installer must never race the boot-time
+# appliance autoinstall (or a second launcher invocation) for the same disk.
+exec 9>/tmp/regicide-install.lock
+flock -n 9 || {
+    echo "another RegicideOS install is already running — check /tmp/regicide-install.log" >&2
+    exit 1
+}
 CONF_FILE=/etc/regicide-install.conf
 [[ -f "$CONF_FILE" ]] && . "$CONF_FILE"
 [[ -r /usr/local/libexec/regicide-telemetry.sh ]] && . /usr/local/libexec/regicide-telemetry.sh
@@ -126,11 +136,21 @@ pick_disk() {
 }
 
 confirm_destructive() {
-    local disk="$1"
+    local disk="$1" tries=0 ans
     log "ABOUT TO ERASE /dev/$disk COMPLETELY (all partitions and data)"
-    printf 'Type the disk name (%s) to proceed: ' "$disk"
-    read -r ans
-    [[ "$ans" == "$disk" ]] || die "confirmation mismatch — nothing was written"
+    # A mistyped confirmation must not end the program (field report
+    # 2026-12-16): re-prompt up to 3 times, then abort cleanly.
+    while true; do
+        printf 'Type the disk name (%s) to proceed, or "cancel" to abort: ' "$disk"
+        read -r ans || { log "input stream closed — aborting"; die "no confirmation — nothing was written"; }
+        [[ "$ans" == "$disk" ]] && return 0
+        [[ "$ans" == "cancel" || "$ans" == "q" ]] && die "canceled by user — nothing was written"
+        tries=$((tries + 1))
+        if (( tries >= 3 )); then
+            die "3 confirmation mismatches — aborting, nothing was written"
+        fi
+        echo "mismatch — try again (${tries}/3 used)"
+    done
 }
 
 # --- the install -------------------------------------------------------------
@@ -338,6 +358,7 @@ GRUBDEFAULT
           "$W/roots/etc/regicide-install.conf" \
           "$W/roots/etc/systemd/system/regicide-autoinstall.service" \
           "$W/roots/etc/systemd/system/multi-user.target.wants/regicide-autoinstall.service" \
+          "$W/roots/etc/systemd/system/regicide-installer.service" \
           "$W/roots/etc/xdg/autostart/regicide-installer.desktop" \
           "$W/roots/usr/share/applications/regicide-installer.desktop" \
           "$W/roots/usr/local/libexec/regicide-telemetry.sh"
@@ -404,8 +425,7 @@ else
     echo "  RegicideOSArch installer"
     echo "    1) Install RegicideOSArch to disk (full image, recommended)"
     echo "    2) archinstall — stock Arch guided install (not RegicideOS)"
-    echo "  Full log: /tmp/regicide-install.log — in xterm: select text,"
-    echo "  then Ctrl+Shift+C to copy (plain Ctrl+C is SIGINT)."
+    echo "  Full log: /tmp/regicide-install.log (view with: less /tmp/regicide-install.log)"
     printf 'Choice [1]: '
     read -r MENU_CHOICE
     MENU_CHOICE="${MENU_CHOICE:-1}"
@@ -460,14 +480,28 @@ fi
 # human at the keyboard)
 if [[ -z "$AUTO" ]]; then
     feedback_form
+    # The interactive flow must never end silently (field report
+    # 2026-12-16): state completion and the reboot procedure explicitly.
+    echo
+    echo "================================================================"
+    echo "  INSTALL COMPLETE — RegicideOSArch is installed on /dev/$DISK"
+    echo
+    echo "  To boot it: power off, remove the install USB, then power on."
+    echo "  Install log: /tmp/regicide-install.log (lost on reboot)"
+    echo "================================================================"
+    sync
+    printf 'Press Enter to leave the installer: '
+    read -r _ || true
+    # VT model: hand the screen back to the desktop session (no-op on tty1).
+    chvt 1 2>/dev/null || true
 fi
 INSTALLER_EOF
 chmod 0755 /usr/local/bin/regicide-install
 
 # Point the live-session autostart at the RegicideOS installer. The .desktop
-# entry must launch the xterm WRAPPER (regicide-install reads stdin prompts
-# and needs a terminal; COSMIC autostart gives none — Terminal=false means a
-# direct Exec would run invisibly and die).
+# entry launches the VT launcher (regicide-installer), which starts the
+# regicide-installer.service on tty2 and chvt's to it — keyboard-first with
+# no window manager involved.
 cat > /etc/xdg/autostart/regicide-installer.desktop << 'EOF'
 [Desktop Entry]
 Type=Application
@@ -479,36 +513,70 @@ StartupNotify=false
 EOF
 chmod 0644 /etc/xdg/autostart/regicide-installer.desktop
 
-# The session launcher (kept for manual relaunch): full installer by default.
+# Manual relaunch entry (field report 2026-12-16: closing the installer made
+# restarting it impossible). COSMIC launcher is keyboard-navigable: Super,
+# type "Install", Enter — no mouse needed, and it re-fronts VT2.
+cat > /usr/share/applications/regicide-installer.desktop << 'EOF'
+[Desktop Entry]
+Type=Application
+Name=Install RegicideOS
+Comment=(Re)open the RegicideOSArch installer — live ISO only
+Exec=/usr/local/bin/regicide-installer
+Terminal=false
+StartupNotify=false
+EOF
+chmod 0644 /usr/share/applications/regicide-installer.desktop
+
+# Session launcher (autostart + manual relaunch from the COSMIC app
+# launcher): run the installer on its OWN VT and switch to it. COSMIC is
+# Wayland — no userspace tool (xdotool included) can focus a window there,
+# so a windowed installer can never be guaranteed keyboard-first (field
+# report 2026-12-16). VT switching is kernel-level and compositor-proof:
+# boot → installer in front, no mouse, ever. Re-running is safe: it
+# re-fronts the installer if it is already running.
 cat > /usr/local/bin/regicide-installer << 'EOF'
 #!/bin/bash
-# Open the guided RegicideOS installer. Live media only.
-set -euo pipefail
-root_fstype="$(findmnt -no FSTYPE / 2>/dev/null || true)"
-case "$root_fstype" in
-    squashfs|overlay|ramfs) ;;
-    *) exit 0 ;;
-esac
-command -v xterm >/dev/null 2>&1 || exit 0
-xterm -title "RegicideOS Installer" -fa Monospace -fs 12 -geometry 132x40 \
-    -hold -e /bin/bash -c \
-    'sudo /usr/local/bin/regicide-install 2>&1 | tee /tmp/regicide-install.log' &
-xp=$!
-# COSMIC focus-stealing prevention can leave the autostarted window
-# unfocused; grab keyboard focus so the flow stays mouse-free.
-if command -v xdotool >/dev/null 2>&1; then
-    for _ in $(seq 1 50); do
-        wid="$(xdotool search --name 'RegicideOS Installer' 2>/dev/null | head -n1 || true)"
-        if [[ -n "$wid" ]]; then
-            xdotool windowactivate --sync "$wid" 2>/dev/null || true
-            break
-        fi
-        sleep 0.2
-    done
-fi
-wait "$xp"
+# Hand the keyboard to the RegicideOS installer on its own VT. Live media
+# only. Safe to re-run at any time during the live session.
+set -u
+[[ -f /etc/regicide-install.conf ]] || {
+    echo "RegicideOS installer is only available from the live ISO." >&2
+    exit 1
+}
+SUDO=""
+[[ "$(id -u)" == "0" ]] || SUDO="sudo"
+# A getty on tty2 would fight the installer for the screen.
+$SUDO systemctl stop getty@tty2.service 2>/dev/null || true
+$SUDO systemctl start regicide-installer.service 2>/dev/null || {
+    # Fallback if the unit is unavailable: run directly on the VT.
+    $SUDO sh -c 'exec setsid /usr/local/bin/regicide-install </dev/tty2 >/dev/tty2 2>&1 &'
+}
+sleep 1
+$SUDO chvt 2
 EOF
 chmod 0755 /usr/local/bin/regicide-installer
+
+cat > /etc/systemd/system/regicide-installer.service << 'EOF'
+[Unit]
+Description=RegicideOSArch installer (live ISO, VT2)
+After=systemd-user-sessions.service
+
+[Service]
+Type=simple
+TTYPath=/dev/tty2
+StandardInput=tty
+StandardOutput=tty
+StandardError=inherit
+TTYReset=yes
+TTYVHangup=no
+ExecStart=/bin/bash -c 'set -o pipefail; /usr/local/bin/regicide-install 2>&1 | tee /tmp/regicide-install.log'
+Restart=no
+
+# Deliberately no [Install]: only regicide-installer (session autostart or
+# the Applications entry) starts it, and only on live media. The installed
+# system strips this unit along with every other installer artifact.
+EOF
+chmod 0644 /etc/systemd/system/regicide-installer.service
 
 # --- unattended install (live-ISO appliance mode) ----------------------------
 # The ISO already contains the finished image and the live session is only
