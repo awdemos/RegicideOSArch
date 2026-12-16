@@ -597,8 +597,9 @@ USER_PASSWORD=***
 HOSTNAME=regicideos
 # Telemetry: a scrubbed install report goes to regicideos after every
 # (un)attended install. TELEMETRY=0 opts out. Configure ONE transport:
-# SMTP (curl smtp://) or an HTTP endpoint. Unconfigured => the report is
-# kept locally at /tmp/regicide-install-report.txt instead.
+# SMTP (curl smtp:// or smtps:// on 465) or an HTTP endpoint. Unconfigured
+# => the report is kept locally at /tmp/regicide-install-report.txt instead.
+# Resend example: SMTP_HOST=smtp.resend.com SMTP_PORT=*** SMTP_USER=*** SMTP_PASS=*** key>
 TELEMETRY=1
 REPORT_EMAIL=ux@regicideos.com
 SMTP_HOST=
@@ -695,7 +696,10 @@ send_report() {
         cu=(curl -sf -m 30 -X POST --data-binary @"$body" "$TELEMETRY_URL")
         "${cu[@]}" && st="sent(url)" || st="send-failed(url)"
     elif [[ -n "${SMTP_HOST:-}" ]] && command -v curl >/dev/null 2>&1; then
-        cu=(curl -sf -m 60 --url "smtp://${SMTP_HOST}:${SMTP_PORT:-587}"
+        # Resend: smtp.resend.com:465 (implicit TLS), user "resend", pass = *** key
+        local scheme="smtp"
+        [[ "${SMTP_PORT:-587}" == "465" ]] && scheme="smtps"
+        cu=(curl -sf -m 60 --url "${scheme}://${SMTP_HOST}:${SMTP_PORT:-587}"
             --mail-from "installer@regicideos.com"
             --mail-rcpt "${REPORT_EMAIL:-ux@regicideos.com}"
             --upload-file "$msg")
