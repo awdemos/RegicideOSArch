@@ -14,12 +14,19 @@ REPO_ROOT="${SRC_DIR:-$(cd "${SCRIPT_DIR}/../../.." && pwd)}"
 WP="${REPO_ROOT}/build-system/arch/wallpapers"
 
 [[ -f "${WP}/regicideos-crown-dark-3840x2160.png" ]] || { echo "WARN: wallpaper assets missing"; exit 0; }
+[[ -f "${WP}/regicideos-spiral-3840x2160.png" ]] || { echo "WARN: NIN-inspired assets missing"; exit 0; }
 
 # Default background (dark) — replaced in place, filename kept for resolvers.
-install -Dm644 "${WP}/regicideos-crown-dark-3840x2160.png" \
+# NIN-inspired geometric set (2026-12-16): the spiral is the default.
+install -Dm644 "${WP}/regicideos-spiral-3840x2160.png" \
     /usr/share/backgrounds/cosmic/system76-cosmic-dark.png
 
-# Picker options (also shown in cosmic-settings wallpaper list).
+# Picker options (also shown in cosmic-settings wallpaper list): the three
+# NIN-inspired designs first, then the legacy brand art.
+for wp in spiral grid rings; do
+    install -Dm644 "${WP}/regicideos-${wp}-3840x2160.png" \
+        "/usr/share/backgrounds/cosmic/regicideos-${wp}.png"
+done
 install -Dm644 "${WP}/regicideos-crown-dark-3840x2160.png" \
     /usr/share/backgrounds/cosmic/regicideos-crown.png
 install -Dm644 "${WP}/regicideos-seal-3840x2160.png" \
