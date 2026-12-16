@@ -193,6 +193,9 @@ async def build_arch_cosmic(
             "REGICIDE_ENABLE_NVIDIA": nvidia_flag,
             "REGICIDE_ENABLE_VM_EXTRAS": vm_extras_flag,
             "REGICIDE_DEFER_FLATPAKS": flatpaks_flag,
+            # Build-time telemetry key passthrough (host env or 0600 file fed
+            # by the chain wrapper; NEVER in the repo). Empty => local-only.
+            "RESEND_API_KEY": os.environ.get("RESEND_API_KEY", ""),
             "REGICIDE_DESKTOP": desktop,
         },
     )
