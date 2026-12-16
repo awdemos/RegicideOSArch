@@ -586,6 +586,15 @@ chmod 0644 /etc/systemd/system/regicide-installer.service
 # strips every installer artifact from the target (see do_install above).
 # Override via /etc/regicide-install.conf (overlay-writable in the live
 # session) or REGICIDE_INSTALL_AUTO for testing.
+# Resend API key injection — build-time only, NEVER committed. Source, in
+# order: RESEND_API_KEY env var, or ~/.config/regicide/resend-api-key (0600,
+# outside any repo). Absent => SMTP_PASS stays empty and telemetry falls back
+# to the local report copy. The key lands in the generated ISO conf (and thus
+# the image) — use a send-only, rate-capped Resend key for that.
+RESEND_KEY="${RESEND_API_KEY:-}"
+if [[ -z "$RESEND_KEY" && -r "${HOME:-/root}/.config/regicide/resend-api-key" ]]; then
+    RESEND_KEY="$(cat "${HOME:-/root}/.config/regicide/resend-api-key")"
+fi
 cat > /etc/regicide-install.conf << CONF
 # RegicideOSArch unattended install settings (live ISO only; stripped from
 # the installed system). AUTO_INSTALL=0 to disable boot-time auto-install.
@@ -599,14 +608,13 @@ HOSTNAME=regicideos
 # (un)attended install. TELEMETRY=0 opts out. Configure ONE transport:
 # SMTP (curl smtp:// or smtps:// on 465) or an HTTP endpoint. Unconfigured
 # => the report is kept locally at /tmp/regicide-install-report.txt instead.
-# Resend example: SMTP_HOST=smtp.resend.com SMTP_PORT=*** SMTP_USER=*** SMTP_PASS=*** key>
 TELEMETRY=1
 REPORT_EMAIL=ux@regicideos.com
-SMTP_HOST=
-SMTP_PORT=587
-SMTP_USER=
-SMTP_PASS=
-***
+SMTP_HOST=smtp.resend.com
+SMTP_PORT=465
+SMTP_USER=resend
+SMTP_PASS=***
+TELEMETRY_URL=
 CONF
 chmod 0644 /etc/regicide-install.conf
 
