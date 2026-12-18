@@ -423,6 +423,7 @@ if [[ -n "$AUTO" ]]; then
 else
     echo
     echo "  RegicideOSArch installer"
+    echo "  Copyright 2026 RegicideOS"
     echo "    1) Install RegicideOSArch to disk (full image, recommended)"
     echo "    2) archinstall — stock Arch guided install (not RegicideOS)"
     echo "  Full log: /tmp/regicide-install.log (view with: less /tmp/regicide-install.log)"
@@ -643,6 +644,7 @@ say() {
 }
 
 say "=== RegicideOSArch unattended install starting ==="
+say "Copyright 2026 RegicideOS"
 say "This takes several minutes. Live progress: $LOG"
 AUTO_STR="rootpw=${ROOT_PASSWORD:-};userpw=${USER_PASSWORD:-};hostname=${HOSTNAME:-regicideos};confirm=YES"
 [[ -n "${TARGET_DISK:-}" ]] && AUTO_STR="disk=${TARGET_DISK};${AUTO_STR}"
