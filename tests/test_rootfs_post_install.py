@@ -12,6 +12,16 @@ def test_sudo_dropin_matches_stage8_verifier():
     assert "/etc/sudoers.d/99-wheel" not in source
 
 
+def test_default_user_password_is_regicide():
+    # Getty/PAM reject empty passwords, so the image must ship a usable one
+    # (README documents regicide/regicide); root stays locked.
+    source = (POST_INSTALL / "10-users-sudo.sh").read_text()
+    assert 'REGICIDE_USER_PASSWORD:-regicide' in source
+    assert 'passwd -6' in source
+    assert 'passwd -d regicide' not in source
+    assert 'passwd -l root' in source
+
+
 def test_build_does_not_generate_ssh_host_keys():
     source = (POST_INSTALL / "40-services.sh").read_text()
     assert "ssh-keygen -A" not in source

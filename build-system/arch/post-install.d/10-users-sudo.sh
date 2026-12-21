@@ -4,11 +4,15 @@ set -euo pipefail
 
 # Create the primary regicide user on the live system.
 useradd -m -u 1000 -G wheel,audio,video,input,storage,network,flatpak -s /bin/bash regicide || true
-# Fail closed: no password baked into the image. First login must set one.
-passwd -d regicide || true
-
-# Leave root password unset; privileged access is via regicide + sudo.
-passwd -d root || true
+# The default password is regicide (documented in README.md). PAM/getty
+# reject empty passwords, so the account must ship with a usable one;
+# change it with: passwd regicide
+USER_PASSWORD="${REGICIDE_USER_PASSWORD:-regicide}"
+REGICIDE_HASH="$(openssl passwd -6 "${USER_PASSWORD}")" || { echo "passwd hash failed" >&2; exit 1; }
+sed -i "s|^regicide:[^:]*:|regicide:${REGICIDE_HASH}:|" /etc/shadow
+grep -q "^regicide:[^:]\+" /etc/shadow || { echo "regicide password not set" >&2; exit 1; }
+# Fail closed for root: privileged access is via regicide + sudo.
+passwd -l root || true
 
 mkdir -p /etc/sudoers.d
 cat > /etc/sudoers.d/10-regicide-wheel << 'EOF'
