@@ -1,3 +1,5 @@
+import importlib.util
+import sys
 from pathlib import Path
 
 
@@ -20,6 +22,32 @@ def test_default_user_password_is_regicide():
     assert 'passwd -6' in source
     assert 'passwd -d regicide' not in source
     assert 'passwd -l root' in source
+
+
+def test_sourcing_stages_get_init_common_staged():
+    # The Dagger container never sees the repo tree; a stage that sources
+    # ../init-common.sh must have it staged as a sibling (build 2026-12-21
+    # failed: 00-initramfs.sh could not find /tmp/stages/../init-common.sh).
+    _spec = importlib.util.spec_from_file_location(
+        "dagger_common", ROOT / "build-system" / "dagger_common.py"
+    )
+    assert _spec is not None and _spec.loader is not None
+    _mod = importlib.util.module_from_spec(_spec)
+    sys.modules.setdefault("dagger_common", _mod)
+    _spec.loader.exec_module(_mod)
+    _INIT_COMMON_SOURCERS = _mod._INIT_COMMON_SOURCERS
+    _stage_repo_inputs = _mod._stage_repo_inputs
+
+    stage_dir = ROOT / "build-system" / "arch" / "post-install.d"
+    for stage in sorted(_INIT_COMMON_SOURCERS):
+        source = (stage_dir / stage).read_text()
+        assert "init-common.sh" in source, f"{stage} sources init-common"
+        assert "/tmp/init-common.sh" not in source
+        assert _stage_repo_inputs(stage) == []
+    # every stage that sources it must be listed
+    for f in sorted(stage_dir.glob("*.sh")):
+        if "init-common.sh" in f.read_text():
+            assert f.name in _INIT_COMMON_SOURCERS, f"{f.name} sources init-common but is not staged"
 
 
 def test_build_does_not_generate_ssh_host_keys():

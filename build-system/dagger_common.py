@@ -357,6 +357,29 @@ def _stage_repo_inputs(stage: str) -> list[tuple[str, str]]:
     }.get(stage, [])
 
 
+# Stages that source ../init-common.sh (the init axis) need it staged as a
+# sibling of /tmp/stages/, because the stage script computes SCRIPT_DIR from
+# its own path and the Dagger container never sees the repo tree.
+_INIT_COMMON_SOURCERS = {
+    "00-initramfs.sh",
+    "40-services.sh",
+    "65-firstboot.sh",
+}
+
+
+def _stage_init_common(container: dagger.Container, stage: str) -> dagger.Container:
+    if stage in _INIT_COMMON_SOURCERS:
+        init_common = (
+            Path(__file__).resolve().parent / "arch" / "init-common.sh"
+        )
+        return container.with_new_file(
+            "/tmp/init-common.sh",
+            init_common.read_text(encoding="utf-8"),
+            permissions=0o644,
+        )
+    return container
+
+
 def run_post_install_stages(
     container: dagger.Container,
     client: dagger.Client,
@@ -395,6 +418,7 @@ def run_post_install_stages(
         stage_container = container.with_new_file(
             f"/tmp/stages/{stage}", stage_content, permissions=0o755
         )
+        stage_container = _stage_init_common(stage_container, stage)
         stage_env = env_list
         if stage == "26-regicidedb.sh":
             stage_env = f"{env_list} REGICIDE_INCLUDE_REGICIDEDB={regidicedb_include}"
