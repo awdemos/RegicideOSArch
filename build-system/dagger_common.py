@@ -32,6 +32,49 @@ def load_package_list(name: str, exclude: set[str] | None = None) -> list[str]:
     return packages
 
 
+def init_packages(init: str = "systemd") -> list[str]:
+    """Extra packages the selected init system needs beyond the base list.
+
+    Arch ships systemd through the `base` meta-package, so the OpenRC variant
+    needs an explicit package: openrc. Returns an empty list for systemd, which
+    base already provides.
+    """
+    if init == "openrc":
+        return load_package_list("init-openrc")
+    if init == "systemd":
+        return []
+    raise ValueError(f"unsupported init system: {init!r} (expected systemd or openrc)")
+
+
+def remove_packages(
+    container: dagger.Container,
+    package: str,
+    only_if: bool = True,
+) -> dagger.Container:
+    """Remove a package from the container, when requested.
+
+    Used to drop systemd from an OpenRC image. pacman refuses to remove a
+    package that is required by an installed package, so this runs with
+    -Rs (recursive) and tolerates failure only when the package is genuinely
+    absent; a real refusal must fail the build rather than ship two inits.
+    """
+    if not only_if:
+        return container
+    return container.with_exec(
+        [
+            "bash", "-c",
+            f"set -e; "
+            f"if pacman -Qi {package} >/dev/null 2>&1; then "
+            f"  pacman -Rns --noconfirm {package} || {{ "
+            f"    echo 'ERROR: could not remove {package}; refusing to ship two init systems' >&2; exit 1; "
+            f"  }}; "
+            f"else "
+            f"  echo '{package} not installed; nothing to remove'; "
+            f"fi",
+        ]
+    )
+
+
 def project_source_directory(client: dagger.Client) -> dagger.Directory:
     """Return the project source directory with build artifacts excluded."""
     # Resolve relative to this file so the pipeline works regardless of CWD.

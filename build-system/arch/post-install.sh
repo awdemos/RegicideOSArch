@@ -7,6 +7,11 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 POST_INSTALL_D="${SCRIPT_DIR}/post-install.d"
 
+# Init system is a first-class axis (systemd | openrc). Resolved once here and
+# exported so every numbered stage script sees the same value.
+# shellcheck source=init-common.sh
+source "${SCRIPT_DIR}/init-common.sh"
+
 # Build profiles passed from the Dagger pipeline. They control optional
 # domains such as NVIDIA drivers or first-boot app installation.
 REGICIDE_ENABLE_NVIDIA="${REGICIDE_ENABLE_NVIDIA:-1}"

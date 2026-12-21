@@ -1,0 +1,10 @@
+# OpenRC init variant additions to the VM package list.
+#
+# Arch ships systemd through the `base` meta-package, so the OpenRC variant is
+# an explicit swap rather than an addition: install openrc, then remove systemd.
+# base is still listed so the list is self-contained when merged with vm.txt.
+#
+# Merged into vm.txt / vm-xfce.txt by dagger_common.load_package_list when
+# REGICIDE_INIT=openrc. Do not add systemd here.
+base
+openrc

@@ -163,8 +163,15 @@ async def build_arch_cosmic(
     include_vm_extras: bool = True,
     profile: performance.PerformanceProfile | None = None,
     desktop: str = "cosmic",
+    init: str = "systemd",
 ) -> dagger.Container:
-    """Build RegicideOSArch COSMIC rootfs in an Arch Linux container."""
+    """Build RegicideOSArch COSMIC rootfs in an Arch Linux container.
+
+    init selects the init system and is a first-class axis: "systemd" (default,
+    provided by the base meta-package) or "openrc" (explicit package swap).
+    """
+    if init not in ("systemd", "openrc"):
+        raise ValueError(f"unsupported init system: {init!r} (expected systemd or openrc)")
 
     if profile is None:
         profile = performance.PerformanceProfile.from_environment(False)
@@ -178,6 +185,12 @@ async def build_arch_cosmic(
     vm_extras = {"linux-firmware", "qemu-guest-agent", "spice-vdagent"} if not include_vm_extras else None
     package_profile = "vm" if desktop == "cosmic" else f"vm-{desktop}"
     with_packages = dagger_common.install_packages(seeded, package_profile, exclude=vm_extras)
+    # The OpenRC variant needs an explicit package: Arch ships systemd through
+    # the base meta-package, so openrc is additive and systemd must be removed
+    # afterwards or both inits end up in the image.
+    if dagger_common.init_packages(init):
+        with_packages = dagger_common.install_packages(with_packages, "init-openrc")
+    with_packages = dagger_common.remove_packages(with_packages, "systemd", only_if=init == "openrc")
     with_packages = dagger_common.save_pacman_cache(with_packages, client)
 
     nvidia_flag = "1" if enable_nvidia else "0"
@@ -197,6 +210,8 @@ async def build_arch_cosmic(
             # by the chain wrapper; NEVER in the repo). Empty => local-only.
             "RESEND_API_KEY": os.environ.get("RESEND_API_KEY", ""),
             "REGICIDE_DESKTOP": desktop,
+            # Init system is a first-class axis; post-install stages branch on it.
+            "REGICIDE_INIT": init,
         },
     )
     with_post = dagger_common.save_pacman_cache(with_post, client)
@@ -645,6 +660,15 @@ async def main() -> None:
         help="Generate a long numeric passphrase reminiscent of an OTP token",
     )
     parser.add_argument(
+        "--init",
+        choices=["systemd", "openrc"],
+        default="systemd",
+        help=(
+            "Init system for the image (first-class axis; selects the package "
+            "set, mkinitcpio hook, service enabling, and runtime checks)"
+        ),
+    )
+    parser.add_argument(
         "--qcow2",
         action="store_true",
         help="Also build an unencrypted QCOW2 disk image (exports the tarball and runs build-qemu-image-guestfish.sh)",
@@ -759,6 +783,7 @@ async def main() -> None:
                     include_vm_extras=not args.no_vm_extras,
                     profile=profile,
                     desktop=args.desktop,
+                    init=args.init,
                 )
                 tarball = build_container.file("/var/tmp/regicide-arch.tar.xz")
             else:

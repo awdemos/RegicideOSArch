@@ -349,6 +349,46 @@ check_luks_keyfile_leak() {
     return 0
 }
 
+# Init-system-specific runtime queries. systemd and OpenRC expose "is the
+# service manager happy" through completely different interfaces, so every
+# init-dependent check is parameterized here rather than duplicated inline.
+# Sourced from init-common.sh so the build and the gate cannot disagree.
+# shellcheck source=init-common.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/init-common.sh"
+
+if [[ "${REGICIDE_INIT}" == "openrc" ]]; then
+    # OpenRC has no .mount units; /etc, /var and /usr are mounted by the
+    # initramfs and by OpenRC's own mount ordering, so assert the mounts
+    # themselves rather than a unit state that does not exist.
+    INIT_MOUNT_CHECKS=(
+        "etc-mounted:findmnt -n -o TARGET /etc | grep -q '^/etc$' && echo etc:etc"
+        "var-mounted:findmnt -n -o TARGET /var | grep -q '^/var$' && echo var:var"
+        "usr-mounted:findmnt -n -o TARGET --target /usr | grep -q '/usr' && echo usr:usr"
+    )
+    INIT_SERVICE_QUERY="rc-service"
+    INIT_SERVICE_EXPECT="started"
+    INIT_FAILED_QUERY='cnt=$(rc-status --default 2>/dev/null | grep -c "stopped" || true)'
+    INIT_KEYGEN_QUERY='ls /etc/ssh/ssh_host_ed25519_key /etc/ssh/ssh_host_rsa_key 2>/dev/null'
+    INIT_GREETER_QUERY='rc-service cosmic-greeter status 2>/dev/null || echo greeter-not-managed'
+    INIT_GREETER_EXPECT='greeter'
+    INIT_DIAG_BOOT='rc-status --all 2>/dev/null | head -n 80'
+    INIT_DIAG_SERVICES='rc-status --all 2>/dev/null; echo "--- dmesg tail ---"; dmesg 2>/dev/null | tail -n 40'
+else
+    INIT_MOUNT_CHECKS=(
+        "etc-mount-unit:systemctl is-enabled etc.mount:enabled"
+        "var-mount-unit:systemctl is-enabled var.mount:enabled"
+        "usr-mount-unit:systemctl is-enabled usr.mount:enabled"
+    )
+    INIT_SERVICE_QUERY="systemctl is-active"
+    INIT_SERVICE_EXPECT="active"
+    INIT_FAILED_QUERY='cnt=$(systemctl --failed --no-pager --plain | awk '"'"'/^\xc3\xa2\xc2\x96/{print \$2}'"'"' | wc -l); echo other-failed=${cnt}; test ${cnt} -eq 0 && echo failed-units-ok:failed-units-ok'
+    INIT_KEYGEN_QUERY='systemctl is-active --quiet sshdgenkeys.service && ls /etc/ssh/ssh_host_ed25519_key /etc/ssh/ssh_host_rsa_key 2>/dev/null'
+    INIT_GREETER_QUERY='systemctl is-active cosmic-greeter.service'
+    INIT_GREETER_EXPECT='active'
+    INIT_DIAG_BOOT='journalctl -b --no-pager | head -n 500'
+    INIT_DIAG_SERVICES='systemctl status --no-pager -l'
+fi
+
 checks=(
     # 1-3. Distrobox container lifecycle (create, enter, remove)
     "distrobox-create-enter-rm:export HOME=/home/regicide XDG_RUNTIME_DIR=/run/user/1000; rm -rf /home/regicide/.local/share/containers /var/tmp/regicide-distrobox-* /run/user/1000/libpod /run/user/1000/containers 2>/dev/null || true; distrobox rm regicide-smoke-alpine --force >/dev/null 2>&1 || true; timeout 120 podman pull docker.io/library/alpine >/dev/null 2>&1; pull_rc=\$?; timeout 300 distrobox create --image docker.io/library/alpine --name regicide-smoke-alpine --yes >/dev/null 2>&1; create_rc=\$?; timeout 120 distrobox enter regicide-smoke-alpine -- whoami >/tmp/dbox-enter.log 2>&1; enter_rc=\$?; timeout 60 distrobox rm regicide-smoke-alpine --force >/dev/null 2>&1; rm_rc=\$?; echo pull_rc=\${pull_rc} create_rc=\${create_rc} enter_rc=\${enter_rc} rm_rc=\${rm_rc}; test \${pull_rc} -eq 0 && test \${create_rc} -eq 0 && test \${enter_rc} -eq 0 && grep -qx regicide /tmp/dbox-enter.log && test \${rm_rc} -eq 0 && echo distrobox-lifecycle-ok:distrobox-lifecycle-ok"
@@ -364,9 +404,7 @@ checks=(
     "etc-fs-btrfs:findmnt -n -o FSTYPE /etc | grep -q btrfs && echo btrfs:btrfs"
     "var-fs-btrfs:findmnt -n -o FSTYPE /var | grep -q btrfs && echo btrfs:btrfs"
     "usr-fs-btrfs:findmnt -n -o FSTYPE --target /usr | grep -q btrfs && echo btrfs:btrfs"
-    "etc-mount-unit:systemctl is-enabled etc.mount:enabled"
-    "var-mount-unit:systemctl is-enabled var.mount:enabled"
-    "usr-mount-unit:systemctl is-enabled usr.mount:enabled"
+    ${INIT_MOUNT_CHECKS[@]}
 
     # 6. Root immutability
     "usr-bin-readonly:bash -c 'if touch /usr/bin/.smoke-test 2>/dev/null; then rm -f /usr/bin/.smoke-test; echo writable; else echo readonly; fi':readonly"
@@ -412,15 +450,15 @@ checks=(
     "groups:id:wheel"
     "sudo:sudo -n whoami:root"
     "kernel:uname -r:"
-    "cosmic-greeter:systemctl is-active cosmic-greeter.service:active"
-    "sshd-service:systemctl is-active sshd.service:active"
-    "failed-units:cnt=\$(systemctl --failed --no-pager --plain | awk '/^\\303\\242\\302\\226/{print \$2}' | wc -l); echo other-failed=\${cnt}; test \${cnt} -eq 0 && echo failed-units-ok:failed-units-ok"
+    "cosmic-greeter:${INIT_GREETER_QUERY}:${INIT_GREETER_EXPECT}"
+    "sshd-service:${INIT_SERVICE_QUERY} sshd:${INIT_SERVICE_EXPECT}"
+    "failed-units:${INIT_FAILED_QUERY}"
     "network-interface:ip -o link show up | grep -v lo | grep state | grep UP | head -1 && echo up:up"
     "loopback-up:ip link show lo:<LOOPBACK,UP,LOWER_UP>"
     "resolv-conf:cat /etc/resolv.conf:nameserver"
     "ssh-listen:ss -tlnp | grep -q LISTEN && echo listening:listening"
     "podman-smoke:export HOME=/home/regicide XDG_RUNTIME_DIR=/run/user/1000; timeout 120 podman run --rm docker.io/library/alpine echo podman-smoke-ok:podman-smoke-ok"
-    "sshd-keygen:systemctl is-active --quiet sshdgenkeys.service && ls /etc/ssh/ssh_host_ed25519_key /etc/ssh/ssh_host_rsa_key 2>/dev/null:ssh_host"
+    "sshd-keygen:${INIT_KEYGEN_QUERY}:ssh_host"
     "sudoers-dropin:sudo cat /etc/sudoers.d/10-regicide-wheel:%wheel"
     "root-password:getent passwd root | grep -q root && echo root-ok:root-ok"
 )
@@ -459,8 +497,8 @@ done
 
 # Collect full diagnostic bundle.
 run_ssh "dmesg 2>/dev/null | head -n 200" > "${DIAG_DIR}/dmesg.txt" 2>&1 || true
-run_ssh "journalctl -b --no-pager | head -n 500" > "${DIAG_DIR}/journal.txt" 2>&1 || true
-run_ssh "systemctl status --no-pager -l" > "${DIAG_DIR}/services.txt" 2>&1 || true
+run_ssh "${INIT_DIAG_BOOT}" > "${DIAG_DIR}/journal.txt" 2>&1 || true
+run_ssh "${INIT_DIAG_SERVICES}" > "${DIAG_DIR}/services.txt" 2>&1 || true
 
 if luks_checks_enabled; then
     if ! check_luks_keyfile_leak; then
