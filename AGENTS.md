@@ -24,3 +24,26 @@ General redeploy process:
 ## CI policy
 
 Never use GitHub Actions in this project. Do not create or commit `.github/workflows/` files, ever. If automation is needed, run it locally.
+
+## INIT VARIANTS
+
+OpenRC is a first-class init axis alongside systemd, selected by `REGICIDE_INIT`
+(env) or `--init` (dagger_pipeline.py). `build-system/arch/init-common.sh` is
+the single source of truth; source it from any script that branches on init.
+
+Arch ships systemd through the `base` meta-package, so the OpenRC variant is an
+explicit swap, not a rename:
+
+| | systemd (default) | openrc |
+|--|-------------------|--------|
+| packages | `base` provides systemd | + `openrc` (`packages/init-openrc.txt`), then `pacman -Rns systemd` |
+| mkinitcpio hook | `HOOKS=(base systemd ...)` | `HOOKS=(base openrc ...)` |
+| service enabling | `systemctl enable` | `/etc/init.d` scripts + runlevel symlinks |
+| time sync | `systemd-timesyncd` | `chronyd` |
+| /etc /var /usr mounts | systemd `.mount` units | initramfs + OpenRC mount ordering |
+| stage8 checks | `systemctl` / `journalctl` | `rc-service` / `rc-status` / `findmnt` |
+
+- A wrong mkinitcpio hook panics the kernel with "Attempted to kill init"; the
+  hook is interpolated, never hardcoded.
+- `remove_packages` fails the build rather than shipping two init systems.
+- `tests/test_openrc_variant.py` locks this plumbing; five mutations, all caught.
