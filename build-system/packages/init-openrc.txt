@@ -1,8 +1,20 @@
 # OpenRC init variant additions to the VM package list.
 #
-# Arch ships systemd through the `base` meta-package, so the OpenRC variant is
-# an explicit swap rather than an addition: install openrc, then remove systemd.
-# base is still listed so the list is self-contained when merged with vm.txt.
+# STATUS: NOT INSTALLABLE FROM OFFICIAL REPOS (verified 2026-12-21).
+#
+# Arch ships no OpenRC in core/extra, and no runit/s6/dinit/sysvinit either:
+#   pacman -Sl | grep -x openrc                  -> nothing
+#   pacman -Si {openrc,runit,s6,dinit,sysvinit}  -> all absent
+# `base` hard-depends on systemd + systemd-sysvcompat.
+#
+# The only candidate is AUR openrc 0.64.1-1, and it does not build against
+# current meson: the PKGBUILD passes -Dpkg_prefix='' and meson 1.13 rejects it
+# ("Unknown option: pkg_prefix"). Verified by building it in a clean
+# archlinux:base container.
+#
+# So the openrc variant cannot be built from official packages today. It would
+# need either a fixed AUR PKGBUILD vendored into this repo, or a different
+# non-systemd init. Do NOT wire this list into a build until that is resolved.
 #
 # Merged into vm.txt / vm-xfce.txt by dagger_common.load_package_list when
 # REGICIDE_INIT=openrc. Do not add systemd here.
