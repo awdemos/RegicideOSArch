@@ -31,6 +31,16 @@ OpenRC is a first-class init axis alongside systemd, selected by `REGICIDE_INIT`
 (env) or `--init` (dagger_pipeline.py). `build-system/arch/init-common.sh` is
 the single source of truth; source it from any script that branches on init.
 
+**BLOCKER (verified 2026-12-21): the openrc variant is not buildable on Arch.**
+Arch ships no openrc in core/extra, and no runit/s6/dinit/sysvinit either;
+`base` hard-depends on systemd + systemd-sysvcompat. The only candidate is AUR
+openrc 0.64.1, whose PKGBUILD passes `-Dpkg_prefix=''` and fails against meson
+1.13 ("Unknown option: pkg_prefix") — reproduced in a clean archlinux:base
+container. `build_arch_cosmic(init="openrc")` therefore raises
+NotImplementedError instead of producing an image with no init. Unblocking
+needs a fixed/vendored PKGBUILD or a different non-systemd init.
+
+The plumbing below is correct and tested; it is the *package* that is missing.
 Arch ships systemd through the `base` meta-package, so the OpenRC variant is an
 explicit swap, not a rename:
 

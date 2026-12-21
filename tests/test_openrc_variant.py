@@ -158,6 +158,31 @@ def test_pipeline_threads_init():
     assert "dagger_common.remove_packages" in src
 
 
+def test_openrc_variant_fails_loudly_not_silently():
+    """Arch ships no openrc package, so the variant must refuse to build.
+
+    Verified 2026-12-21 in a clean archlinux:base container: pacman -Sl has no
+    openrc (nor runit/s6/dinit/sysvinit), and AUR openrc 0.64.1 fails against
+    meson 1.13. Requesting the variant must raise with that reason instead of
+    reaching pacman deep in a stage or shipping an image with no init.
+    """
+    src = _read(PIPELINE)
+    assert "NotImplementedError" in src, "openrc variant does not refuse to build"
+    assert "no openrc package" in src
+    # The guard must come before any package work.
+    guard = src.index("not buildable on Arch yet")
+    install = src.index("dagger_common.install_packages")
+    assert guard < install, "openrc guard is after the package install"
+
+
+def test_openrc_package_list_documents_the_gap():
+    """The package list must not imply openrc is installable today."""
+    src = _read(INIT_PKGS)
+    assert "NOT INSTALLABLE" in src.upper()
+    assert "aur" in src.lower()
+    assert "meson" in src
+
+
 def test_stage8_parameterizes_runtime_checks():
     src = _read(STAGE8)
     for var in (

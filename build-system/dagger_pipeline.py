@@ -172,6 +172,20 @@ async def build_arch_cosmic(
     """
     if init not in ("systemd", "openrc"):
         raise ValueError(f"unsupported init system: {init!r} (expected systemd or openrc)")
+    if init == "openrc":
+        # Arch ships no OpenRC in core/extra (verified 2026-12-21: pacman -Sl
+        # has no openrc, and no runit/s6/dinit/sysvinit either). The only
+        # candidate is AUR openrc 0.64.1, which does not build against meson
+        # 1.13 ("-Dpkg_prefix" is no longer a known option). Fail here with the
+        # reason rather than letting pacman fail deep inside a stage, or worse,
+        # shipping an image with no init at all.
+        raise NotImplementedError(
+            "REGICIDE_INIT=openrc is not buildable on Arch yet: no openrc package "
+            "exists in the official repositories, and the AUR openrc 0.64.1 "
+            "PKGBUILD fails against meson 1.13. Vendor a fixed PKGBUILD (or pick "
+            "a different non-systemd init) before requesting this variant. See "
+            "build-system/packages/init-openrc.txt."
+        )
 
     if profile is None:
         profile = performance.PerformanceProfile.from_environment(False)
