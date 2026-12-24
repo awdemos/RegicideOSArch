@@ -197,6 +197,10 @@ async def build_arch_cosmic_arm64(
         {
             "REGICIDE_ENABLE_NVIDIA": "1",
             "REGICIDE_DEFER_FLATPAKS": flatpaks_flag,
+            # Same knob as the amd64 pipeline: arm64 runs the identical
+            # post-install.d stages (incl. 58-btrfs-assistant), so a missing
+            # forward here would silently re-enable the AUR source build.
+            "REGICIDE_BINARY_ONLY": os.environ.get("REGICIDE_BINARY_ONLY", "0"),
         },
     )
     with_post = dagger_common.save_pacman_cache(

@@ -59,6 +59,29 @@ def test_pipeline_forwards_binary_only_env():
     )
 
 
+def test_every_post_install_d_pipeline_forwards_binary_only():
+    # Class-level lock: every pipeline that runs the shared post-install.d
+    # stages (which include 58-btrfs-assistant.sh) must forward the knob,
+    # or REGICIDE_BINARY_ONLY=1 silently re-enables the AUR source build.
+    # The WSL pipeline uses post-install-wsl.d (no source-build stage) and
+    # the ext4 pipeline runs no post-install stages, so neither is covered.
+    pipelines = sorted((ROOT / "build-system").glob("dagger_pipeline*.py"))
+    covered = 0
+    for pipeline in pipelines:
+        src = pipeline.read_text()
+        runs_shared_stages = "post_install_stage_names()" in src
+        if runs_shared_stages:
+            covered += 1
+            assert '"REGICIDE_BINARY_ONLY"' in src, (
+                f"{pipeline.name} runs the shared post-install.d stages but "
+                "does not forward REGICIDE_BINARY_ONLY"
+            )
+    assert covered >= 2, (
+        "expected amd64 + arm64 pipelines to run the shared stages; if the "
+        "stage layout changed, revisit this test"
+    )
+
+
 def test_binary_only_does_not_break_verifiers():
     # No stage may hard-require btrfs-assistant, or binary-only builds fail.
     for name in ("90-verify.sh",):
