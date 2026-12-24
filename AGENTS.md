@@ -1,29 +1,68 @@
-# RegicideOSArch
+# PROJECT KNOWLEDGE BASE — RegicideOSArch
 
-## Deployment
+AI-native Arch Linux image build: pacman-based COSMIC desktop, Dagger
+pipelines, and a Python update/rollback suite (`regicide-update`).
 
-No Dagger module or recognized deployment configuration was found.
+## OVERVIEW
+This is NOT a web/TypeScript project (an earlier revision of this file claimed
+pnpm/TypeScript; that was wrong and has been removed). The repo is Python 3.12
+(uv-managed) plus bash build scripts. No package.json, no node dev server.
 
-General redeploy process:
+## STRUCTURE
+```
+.
+├── src/regicide_update/     # update/rollback/image CLIs (regicide-update etc.)
+├── tests/                   # pytest suites (testpaths=tests, pythonpath=src)
+├── build-system/
+│   ├── dagger_pipeline.py       # amd64 COSMIC rootfs/QCOW2/ISO pipeline
+│   ├── dagger_pipeline_arm64.py # arm64 variant
+│   ├── dagger_pipeline_ext4.py  # ext4 image variant
+│   ├── dagger_pipeline_wsl.py   # WSL rootfs variant
+│   ├── dagger_common.py         # shared container/stage plumbing
+│   ├── arch/                    # build scripts, post-install.d stages, output/
+│   ├── arch/post-install.d/     # numbered post-install stages (00-90)
+│   └── packages/                # pacman package lists per profile (vm.txt, ...)
+├── scripts/                 # operational helpers
+└── AGENTS.md                # this file
+```
 
-1. Commit and push changes to the default branch.
-2. Trigger the relevant CI/CD pipeline or run the documented deploy command.
-3. If the project is served via GitHub Pages, the site redeploys automatically after the push.
+## SETUP COMMANDS
+```bash
+uv sync --extra dev                          # deps (pytest, dagger-io, hypothesis)
+uv run python -m pytest                      # full test suite
+uv run python -m pytest tests/test_image.py -q   # single file
+```
 
+## BUILD COMMANDS
+```bash
+# Rootfs + QCOW2 + ISO (needs a rootful Docker or Podman runtime)
+DAGGER_PROGRESS=plain dagger run python build-system/dagger_pipeline.py --plain
+# Regenerate ISO/QCOW2 from existing artifacts (no package rebuild)
+DAGGER_PROGRESS=plain dagger run python build-system/dagger_pipeline.py --plain --iso \
+  --from-tarball build-system/arch/output/regicide-arch.tar.xz \
+  --from-squashfs build-system/arch/output/regicide-arch.img
+```
+Encrypted QCOW2 builds run on the host (loop devices + root), not in Dagger.
 
-## Setup commands
-- Install deps: `pnpm install`
-- Start dev server: `pnpm dev`
-- Run tests: `pnpm test`
+## CODE STYLE
+- Python: 3.12+, uv-managed; keep tests hermetic (parse build sources; no
+  Dagger engine, no QEMU, no root in unit tests).
+- Bash: `set -euo pipefail` in every script; post-install stages are numbered
+  and sourced in order by `dagger_common.post_install_stage_names()`.
+- Build knobs are env vars (`REGICIDE_*`), forwarded explicitly through each
+  dagger pipeline's post-install env dict — a knob missing from that dict is
+  unreachable from the CLI.
+- Image-affecting behavior gets a source-parsing regression test in `tests/`
+  (see `tests/test_binary_and_browser_policy.py` for the pattern);
+  mutation-check critical ones.
 
-## Code style
-- TypeScript strict mode
-- Single quotes, no semicolons
-- Use functional patterns where possible
+## DEPLOYMENT
+No hosted deployment. Artifacts are local: `build-system/arch/output/`
+(tarball, SquashFS, QCOW2, ISO). Push to `main` does not trigger CI (below).
 
 ## CI policy
-
-Never use GitHub Actions in this project. Do not create or commit `.github/workflows/` files, ever. If automation is needed, run it locally.
+Never use GitHub Actions in this project. Do not create or commit
+`.github/workflows/` files, ever. If automation is needed, run it locally.
 
 ## INIT VARIANTS
 
