@@ -220,6 +220,9 @@ async def build_arch_cosmic(
             "REGICIDE_ENABLE_NVIDIA": nvidia_flag,
             "REGICIDE_ENABLE_VM_EXTRAS": vm_extras_flag,
             "REGICIDE_DEFER_FLATPAKS": flatpaks_flag,
+            # REGICIDE_BINARY_ONLY=1 skips the AUR btrfs-assistant source
+            # build so the image is entirely pacman/Flatpak binaries.
+            "REGICIDE_BINARY_ONLY": os.environ.get("REGICIDE_BINARY_ONLY", "0"),
             # Build-time telemetry key passthrough (host env or 0600 file fed
             # by the chain wrapper; NEVER in the repo). Empty => local-only.
             "RESEND_API_KEY": os.environ.get("RESEND_API_KEY", ""),

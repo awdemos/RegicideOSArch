@@ -183,6 +183,24 @@ Two Dagger cache volumes speed up repeated runs:
 - `regicide-arch-pacman` — cached package downloads (`/var/cache/pacman/pkg`)
 - `regicide-arch-alpine` — cached Alpine packages for the SquashFS stage
 
+### Binary-only builds
+
+COSMIC itself is already a pure pacman install on Arch (the `cosmic` group
+from `extra`), so unlike the Gentoo variant there is no source-compiled
+desktop stack. The one source build in the pipeline is the AUR
+btrfs-assistant (`post-install.d/58-btrfs-assistant.sh`). Set
+`REGICIDE_BINARY_ONLY=1` to skip it and produce an image made entirely of
+pacman and Flatpak binaries:
+
+```bash
+REGICIDE_BINARY_ONLY=1 DAGGER_PROGRESS=plain dagger run python build-system/dagger_pipeline.py --plain
+```
+
+Browser policy: ungoogled-chromium is the only bundled browser (installed at
+build time as an essential Flatpak, with a `Chromium` desktop-search alias in
+`/usr/share/applications/regicide-chromium.desktop`). Firefox is deliberately
+not shipped; `tests/test_binary_and_browser_policy.py` locks this in.
+
 ## Troubleshooting
 
 - **Cache volume preservation**: the cache volumes above live in the Dagger

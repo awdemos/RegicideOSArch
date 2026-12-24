@@ -35,6 +35,25 @@ for app in "${ESSENTIAL_FLATPAKS[@]}"; do
     fi
 done
 
+# Desktop-search alias for the browser. The flatpak's own export is named
+# "Ungoogled Chromium"; this entry makes a plain "chromium" query in the
+# COSMIC app search resolve to the same app. Firefox is deliberately not
+# shipped; ungoogled-chromium is the only bundled browser.
+mkdir -p /usr/share/applications
+cat > /usr/share/applications/regicide-chromium.desktop <<'CHROMIUMEOF'
+[Desktop Entry]
+Type=Application
+Name=Chromium
+GenericName=Web Browser
+Comment=Browse the web (Ungoogled Chromium)
+Exec=flatpak run io.github.ungoogled_software.ungoogled_chromium %U
+Icon=io.github.ungoogled_software.ungoogled_chromium
+Keywords=chromium;browser;web;internet;
+Categories=Network;WebBrowser;
+Terminal=false
+CHROMIUMEOF
+chmod 0644 /usr/share/applications/regicide-chromium.desktop
+
 # Minimon COSMIC applet is distributed from the cosmic Flatpak repo, not Flathub.
 if [[ "${REGICIDE_DESKTOP:-cosmic}" == "cosmic" ]]; then
     echo "Installing essential Flatpak: io.github.cosmic_utils.minimon-applet (from cosmic repo)" | tee -a "${FLATPAK_LOG}"
