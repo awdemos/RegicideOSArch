@@ -578,3 +578,5 @@ Built on the foundation of Arch Linux and the COSMIC Desktop ecosystem.
 **[Booting the Unreachable](https://leanpub.com/booting-the-unreachable)** by Andrew White: 23 chapters on unlocking encrypted remote Linux servers and recovering boot: LUKS, Clevis/Tang, TPM2, WireGuard in initramfs, kexec, and layered rollback.
 
 Read the free sample and details on [Leanpub](https://leanpub.com/booting-the-unreachable). Launch coupon link ($15, 100 copies): https://leanpub.com/booting-the-unreachable/c/BOOT15
+
+All 5 of Andrew White's technical books are also available together in the [Systems and AI Engineering Bundle](https://leanpub.com/b/andrew-white-systems-ai-library) ($45, free samples on each book page).
