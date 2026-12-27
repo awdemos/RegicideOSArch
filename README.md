@@ -2,13 +2,6 @@
 
 # RegicideOSArch
 
-<!-- product-intro-video -->
-<a href="https://github.com/awdemos/RegicideOSArch/releases/download/intro-video/awdemos-RegicideOSArch-intro.mp4?v=3"><img src="https://github.com/awdemos/RegicideOSArch/releases/download/intro-video/awdemos-RegicideOSArch-preview.gif?v=3" alt="RegicideOS Arch intro video preview (click for full video with sound)" width="100%"></a>
-
-<p align="center"><a href="https://github.com/awdemos/RegicideOSArch/releases/download/intro-video/awdemos-RegicideOSArch-intro.mp4?v=3">Watch or download the intro video with sound (MP4)</a> | <a href="https://github.com/awdemos/RegicideOSArch/releases/download/intro-video/awdemos-RegicideOSArch-poster.jpg?v=3">Poster image</a></p>
-<!-- /product-intro-video -->
-
-
 An Arch Linux spin of RegicideOS: a Btrfs based operating system with the COSMIC desktop, container-first tooling, and AI-native experiments, built reproducibly with Dagger.
 
 Converge and conquer, on Arch.
@@ -576,7 +569,6 @@ Built on the foundation of Arch Linux and the COSMIC Desktop ecosystem.
 **© 2026 Andrew White · RegicideOSArch (side project of RegicideOS)**
 
 </div>
-
 
 ---
 
