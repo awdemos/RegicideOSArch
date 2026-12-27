@@ -3,9 +3,9 @@
 # RegicideOSArch
 
 <!-- product-intro-video -->
-<a href="https://github.com/awdemos/RegicideOSArch/releases/download/intro-video/awdemos-RegicideOSArch-intro.mp4"><img src="https://github.com/awdemos/RegicideOSArch/releases/download/intro-video/awdemos-RegicideOSArch-preview.gif" alt="RegicideOS Arch intro video preview (click for full video with sound)" width="100%"></a>
+<a href="https://github.com/awdemos/RegicideOSArch/releases/download/intro-video/awdemos-RegicideOSArch-intro.mp4?v=3"><img src="https://github.com/awdemos/RegicideOSArch/releases/download/intro-video/awdemos-RegicideOSArch-preview.gif?v=3" alt="RegicideOS Arch intro video preview (click for full video with sound)" width="100%"></a>
 
-<p align="center"><a href="https://github.com/awdemos/RegicideOSArch/releases/download/intro-video/awdemos-RegicideOSArch-intro.mp4">Watch or download the intro video with sound (MP4)</a> | <a href="https://github.com/awdemos/RegicideOSArch/releases/download/intro-video/awdemos-RegicideOSArch-poster.jpg">Poster image</a></p>
+<p align="center"><a href="https://github.com/awdemos/RegicideOSArch/releases/download/intro-video/awdemos-RegicideOSArch-intro.mp4?v=3">Watch or download the intro video with sound (MP4)</a> | <a href="https://github.com/awdemos/RegicideOSArch/releases/download/intro-video/awdemos-RegicideOSArch-poster.jpg?v=3">Poster image</a></p>
 <!-- /product-intro-video -->
 
 
