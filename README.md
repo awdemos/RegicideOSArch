@@ -2,6 +2,8 @@
 
 # RegicideOSArch
 
+[![Sponsor on GitHub](https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/awdemos)
+
 An Arch Linux spin of RegicideOS: a Btrfs based operating system with the COSMIC desktop, container-first tooling, and AI-native experiments, built reproducibly with Dagger.
 
 Converge and conquer, on Arch.
